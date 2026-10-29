@@ -69,9 +69,7 @@ impl PersistedSession {
             };
             assigned.insert(label, window.clone());
         }
-        let active_window = if self.windows.is_empty() {
-            "main".to_string()
-        } else if self.active_window == 0 {
+        let active_window = if self.windows.is_empty() || self.active_window == 0 {
             "main".to_string()
         } else {
             format!(
@@ -148,6 +146,20 @@ mod tests {
                 preview: false,
             }],
             active_tab,
+        }
+    }
+
+    #[test]
+    fn empty_session_assigns_main_even_with_an_out_of_range_active_window() {
+        for active_window in [0, 2] {
+            let session = PersistedSession {
+                version: SESSION_VERSION,
+                windows: vec![],
+                active_window,
+            };
+            let (assigned, active) = session.assigned_windows();
+            assert!(assigned.is_empty());
+            assert_eq!(active, "main");
         }
     }
 

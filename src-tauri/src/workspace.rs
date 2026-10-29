@@ -516,8 +516,7 @@ pub async fn transfer_tab(
     document_id: String,
     snapshot: serde_json::Value,
     target: Option<String>,
-    x: i32,
-    y: i32,
+    position: tauri::PhysicalPosition<i32>,
     index: usize,
 ) -> Result<Transfer, String> {
     let state = app.state::<AppState>();
@@ -565,7 +564,7 @@ pub async fn transfer_tab(
             .build();
         match created {
             Ok(created) => {
-                let _ = created.set_position(tauri::PhysicalPosition::new(x, y));
+                let _ = created.set_position(position);
             }
             Err(error) => {
                 state
@@ -663,10 +662,8 @@ pub fn cancel_transfer(
             .documents
             .values()
             .any(|doc| doc.window == transfer.target);
-        if empty {
-            if let Some(target) = app.get_webview_window(&transfer.target) {
-                let _ = target.destroy();
-            }
+        if empty && let Some(target) = app.get_webview_window(&transfer.target) {
+            let _ = target.destroy();
         }
     }
     Ok(())
@@ -769,6 +766,13 @@ pub fn close_empty_window(window: WebviewWindow, state: State<'_, AppState>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transfer_position_deserializes_physical_coordinates_from_the_bridge() {
+        let position: tauri::PhysicalPosition<i32> =
+            serde_json::from_value(serde_json::json!({ "x": -1200, "y": 240 })).unwrap();
+        assert_eq!(position, tauri::PhysicalPosition::new(-1200, 240));
+    }
 
     fn pending() -> WorkspaceState {
         let mut workspace = WorkspaceState::default();

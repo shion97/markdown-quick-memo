@@ -24,6 +24,18 @@ afterEach(() => {
 });
 
 describe("invokeWithBackendPayload", () => {
+  it("タブ移動先の物理座標をpositionへまとめて渡す", async () => {
+    const snapshot = { content: "本文", revision: 3 };
+    tauriMocks.invoke.mockResolvedValue(undefined);
+
+    await backend.transferTab("document-2", snapshot, null, -1200, 240, 1);
+
+    expect(tauriMocks.invoke).toHaveBeenCalledWith("transfer_tab", {
+      documentId: "document-2", snapshot, target: null,
+      position: { x: -1200, y: 240 }, index: 1,
+    });
+  });
+
   it("購読完了後に処理を開始し、完了ペイロードを返す", async () => {
     const unlisten = vi.fn();
     let emitPayload: ((event: { payload: string }) => void) | undefined;
