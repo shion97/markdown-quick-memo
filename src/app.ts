@@ -570,7 +570,7 @@ export class MarkdownQuickMemoApplication {
       <main class="application-shell">
         <header class="toolbar" data-tauri-drag-region>
           <div class="brand" data-tauri-drag-region>
-            <button data-action="toggle-tabs" class="panel-toggle" aria-controls="tabs" aria-expanded="false" title="タブを開く（Ctrl+Kで操作）"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg><span>タブ</span></button>
+            <button data-action="toggle-tabs" class="panel-toggle" aria-controls="tabs" aria-expanded="false" title="タブを開く（Ctrl+Kで操作）"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg></button>
             <svg class="document-file-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false" data-tauri-drag-region>
               <path d="M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" />
               <path d="M14 3v5h5M4 6H3a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h12" />
@@ -578,13 +578,13 @@ export class MarkdownQuickMemoApplication {
             <strong id="document-title" data-tauri-drag-region>無題.md</strong>
           </div>
           <div class="toolbar-actions">
-            <span id="save-status" class="save-status" role="status" aria-live="polite" title="初回保存が必要です">未保存 · 初回保存</span>
+            <span id="save-status" class="save-status" role="status" aria-live="polite" title="初回保存が必要です"><svg class="mode-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path/></svg><span class="visually-hidden">未保存 · 初回保存</span></span>
             <button data-action="preview" class="mode-toggle" aria-pressed="false" aria-label="閲覧モードに切り替える" title="閲覧モードに切り替える"></button>
-            <button data-action="toggle-outline" class="panel-toggle" aria-controls="outline" aria-expanded="false" title="目次を開く（Ctrl+Lで操作）"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg><span>目次</span></button>
+            <button data-action="toggle-outline" class="panel-toggle" aria-controls="outline" aria-expanded="false" title="目次を開く（Ctrl+Lで操作）"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg></button>
             <button data-action="more" class="icon-button" aria-label="メニュー" aria-controls="more-menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></svg></button>
             <div class="window-controls" aria-label="ウィンドウ操作">
               <button data-action="window-minimize" class="window-control" aria-label="最小化"><svg class="window-control-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M3 10h14" /></svg></button>
-              <button data-action="window-maximize" class="window-control" aria-label="最大化または元のサイズに戻す"><svg class="window-control-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><rect x="3.5" y="3.5" width="13" height="13" /></svg></button>
+              <button data-action="window-maximize" class="window-control" aria-label="最大化または元のサイズに戻す"><svg class="window-control-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M7 3.5h8.5a1 1 0 0 1 1 1V13"/><rect x="3.5" y="6.5" width="10" height="10" rx="1"/></svg></button>
               <button data-action="window-close" class="window-control window-close" aria-label="閉じる"><svg class="window-control-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="m4 4 12 12M16 4 4 16" /></svg></button>
             </div>
           </div>
@@ -658,6 +658,7 @@ export class MarkdownQuickMemoApplication {
         <div id="save-error" class="save-error" role="alert" hidden><span id="save-error-message"></span><button data-action="retry-save">再試行</button></div>
         <section id="workspace" class="workspace">
           <aside id="tabs" class="tabs-panel" aria-label="タブ">
+            <div class="panel-resize-handle" data-resize-panel="tabs" title="ドラッグでタブの幅を変更" aria-hidden="true"></div>
             <header class="tabs-header">
               <h2>タブ</h2>
             </header>
@@ -666,6 +667,7 @@ export class MarkdownQuickMemoApplication {
           </aside>
           <section id="editor" class="editor-host" aria-label="Markdown編集欄"><div id="empty-hint" class="empty-hint"><p>ここから書き始める</p><span>そのまま入力できます。Ctrl+Oで開く · Ctrl+Sで初回保存</span></div></section>
           <aside id="outline" class="outline-panel" aria-label="目次" hidden>
+            <div class="panel-resize-handle" data-resize-panel="outline" title="ドラッグで目次の幅を変更" aria-hidden="true"></div>
             <header class="outline-header">
               <h2>目次</h2>
               <div class="outline-width-actions">
@@ -702,6 +704,8 @@ export class MarkdownQuickMemoApplication {
   }
 
   private bindActions(): void {
+    this.bindPanelResize("tabs");
+    this.bindPanelResize("outline");
     this.root.addEventListener(
       "keydown",
       (event) => {
@@ -1262,9 +1266,17 @@ export class MarkdownQuickMemoApplication {
     const state = tab.savePending ? "saving" : tab.saveError ? "error" : !tab.path || tab.revision.dirty ? "unsaved" : "saved";
     const label = state === "saving" ? "保存中" : state === "error" ? "保存失敗" : state === "saved" ? "保存済み" : tab.path ? "未保存" : "未保存 · 初回保存";
     const status = this.required("#save-status");
-    if (status.textContent !== label) status.textContent = label;
+    const statusLabel = status.querySelector(".visually-hidden")!;
+    if (statusLabel.textContent !== label) statusLabel.textContent = label;
+    const paths = {
+      saved: "M4 12l5 5L20 6",
+      unsaved: "M6 3h12v18H6zM9 7h6M9 11h6M9 15h3",
+      saving: "M20 8a8 8 0 1 0 0 8M20 3v5h-5M12 7v5l3 2",
+      error: "M12 3 2 21h20L12 3ZM12 9v5M12 17v1",
+    };
+    status.querySelector("path")!.setAttribute("d", paths[state]);
     status.dataset.state = state;
-    status.title = !tab.path ? "Ctrl+Sで保存先を選んでください" : tab.saveError ?? tab.path;
+    status.title = `${label}：${!tab.path ? "Ctrl+Sで保存先を選んでください" : tab.saveError ?? tab.path}`;
     const error = this.required("#save-error");
     error.hidden = !tab.saveError;
     const errorMessage = this.required("#save-error-message");
@@ -1520,7 +1532,7 @@ export class MarkdownQuickMemoApplication {
   }
 
   private updateTabPanel(): void {
-    const fixedOutline = !this.outline.hidden && window.getComputedStyle(this.outline).position === "static"
+    const fixedOutline = !this.outline.hidden && window.getComputedStyle(this.outline).position !== "absolute"
       ? this.outlineWidth : 0;
     this.workspace.classList.toggle(
       "tabs-auto-collapsed",
@@ -1566,6 +1578,35 @@ export class MarkdownQuickMemoApplication {
     }
     this.updateTabPanel();
     this.editor.focus();
+  }
+
+  private bindPanelResize(panel: "tabs" | "outline"): void {
+    const handle = this.required<HTMLElement>(`[data-resize-panel='${panel}']`);
+    let drag: { pointerId: number; startX: number; startWidth: number } | null = null;
+    const finish = () => {
+      if (!drag) return;
+      const pointerId = drag.pointerId;
+      drag = null;
+      this.workspace.classList.remove("panel-resizing");
+      if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+    };
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || drag || this.operationPending || this.exitLocked) return;
+      event.preventDefault();
+      handle.setPointerCapture(event.pointerId);
+      drag = { pointerId: event.pointerId, startX: event.clientX, startWidth: panel === "tabs" ? this.tabsWidth : this.outlineWidth };
+      this.workspace.classList.add("panel-resizing");
+    });
+    handle.addEventListener("pointermove", (event) => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      const width = drag.startWidth + (event.clientX - drag.startX) * (panel === "tabs" ? 1 : -1);
+      if (panel === "tabs") this.updateTabsWidth(width - this.tabsWidth);
+      else this.updateOutlineWidth(width - this.outlineWidth);
+    });
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"] as const) {
+      handle.addEventListener(type, (event) => { if (event.pointerId === drag?.pointerId) finish(); });
+    }
+    window.addEventListener("blur", finish);
   }
 
   private updateTabsWidth(delta: number): void {
@@ -1700,9 +1741,6 @@ export class MarkdownQuickMemoApplication {
     );
     const label = enabled ? "編集モードに切り替える" : "閲覧モードに切り替える";
     button.replaceChildren(modeIcon(enabled));
-    const mode = document.createElement("span");
-    mode.textContent = enabled ? "閲覧" : "編集";
-    button.append(mode);
     button.setAttribute("aria-label", label);
     button.title = label;
     button.setAttribute("aria-pressed", String(enabled));

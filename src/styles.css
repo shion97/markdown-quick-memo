@@ -13,6 +13,7 @@
   --control: rgb(255 255 255 / 70%);
   --control-hover: #f9f9f9;
   --control-pressed: #f0f0f0;
+  --icon-hover: #e5e5e5;
   --text: #263345;
   --muted: #596779;
   --border: #d9dfe7;
@@ -47,6 +48,7 @@
     --control: rgb(255 255 255 / 6%);
     --control-hover: rgb(255 255 255 / 9%);
     --control-pressed: rgb(255 255 255 / 4%);
+    --icon-hover: #505050;
     --text: #edf1f6;
     --muted: #b1bbc8;
     --border: #4a5564;
@@ -211,6 +213,8 @@ button.primary:active {
   padding: 5px 8px;
   white-space: nowrap;
   font-size: 13px;
+  border-color: transparent;
+  background: transparent;
 }
 
 .mode-icon {
@@ -224,9 +228,7 @@ button.primary:active {
 }
 
 .mode-toggle-active {
-  color: var(--accent);
-  border-color: var(--border-strong);
-  background: var(--selection);
+  background: var(--icon-hover);
 }
 
 .icon-button,
@@ -238,8 +240,8 @@ button.primary:active {
 .icon-button:hover,
 .icon-button:focus-visible,
 .icon-button[aria-expanded="true"] {
-  border-color: var(--border-strong);
-  background: var(--control-hover);
+  border-color: transparent;
+  background: var(--icon-hover);
 }
 
 .window-controls {
@@ -270,8 +272,8 @@ button.primary:active {
 
 .window-control:hover,
 .window-control:focus-visible {
-  border-color: var(--border-strong);
-  background: var(--control-hover);
+  border-color: transparent;
+  background: var(--icon-hover);
 }
 
 .window-close:hover,
@@ -468,6 +470,7 @@ button.primary:active {
   margin: 0 4px 8px;
 }
 
+.tabs-panel h2,
 .outline-panel h2 {
   margin: 0;
   color: var(--muted);
@@ -1303,7 +1306,7 @@ dialog::backdrop {
   }
 
   .outline-panel {
-    position: static;
+    position: relative;
     grid-column: 2;
     width: auto;
     box-shadow: none;
@@ -1320,7 +1323,6 @@ dialog::backdrop {
   .toolbar-actions { gap: 4px; }
   .brand { gap: 4px; }
   .brand .document-file-icon { display: none; }
-  .panel-toggle span { display: none; }
   .window-control { min-width: 30px; }
   .popover { right: 12px; }
 }
@@ -1339,9 +1341,9 @@ dialog::backdrop {
 }
 .tabs-header {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  min-width: 0; margin: 0 0 12px; white-space: nowrap;
+  min-width: 0; min-height: 22px; margin: 0 2px 8px; white-space: nowrap;
 }
-.tabs-panel h2 { min-width: 0; font-size: 14px; margin: 0; white-space: nowrap; }
+.tabs-panel h2 { min-width: 0; white-space: nowrap; }
 .workspace.tabs-auto-collapsed { padding-left: 0; }
 .workspace.tabs-auto-collapsed:not(.tabs-open) .tabs-panel { visibility: hidden; }
 .tabs-auto-collapsed .tabs-panel { width: var(--tabs-edge-width); padding-inline: 0; }
@@ -1400,7 +1402,14 @@ dialog::backdrop {
   font-size: 13px;
 }
 
-.panel-toggle[aria-expanded="true"] { color: var(--accent); background: var(--selection); }
+.panel-toggle[aria-expanded="true"],
+.panel-toggle:hover,
+.panel-toggle:active,
+.mode-toggle:hover,
+.mode-toggle:active {
+  border-color: transparent;
+  background: var(--icon-hover);
+}
 :is(.panel-toggle, .icon-button) svg {
   width: 18px;
   height: 18px;
@@ -1412,12 +1421,23 @@ dialog::backdrop {
 }
 
 .save-status {
-  padding: 4px 7px;
-  border-radius: 5px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
   color: var(--muted);
-  background: var(--selection);
-  font-size: 12px;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
   white-space: nowrap;
+  border: 0;
 }
 .save-status[data-state="saved"] { color: var(--success); }
 .save-status[data-state="error"] { color: var(--error); background: var(--error-surface); }
@@ -1477,6 +1497,20 @@ dialog::backdrop {
 .workspace.tabs-auto-collapsed.tabs-open { padding-left: 0; }
 .workspace.outline-open .outline-panel { transform: none; }
 .workspace.outline-closed { grid-template-columns: minmax(0, 1fr); }
+.panel-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  z-index: 2;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.tabs-panel .panel-resize-handle { right: 0; }
+.outline-panel .panel-resize-handle { left: 0; }
+.workspace.panel-resizing,
+.workspace.panel-resizing * { cursor: col-resize; user-select: none; }
+.workspace.panel-resizing :is(.tabs-panel, .outline-panel) { transition: none; }
 ::selection { color: var(--text); background: var(--selection); }
 :where(.cm-scroller, .tabs-panel, .outline-list, .menu-scroll, #shortcut-list) {
   scrollbar-width: thin;
