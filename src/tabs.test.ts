@@ -93,7 +93,7 @@ describe("複数文書のタブ", () => {
     );
     expect(root.querySelector("button[data-action='toggle-tabs-pin']")).toBeNull();
     expect(styles).not.toContain("tabs-unpinned");
-    expect(styles).toContain("margin: 0 0 12px; white-space: nowrap;");
+    expect(styles).toContain("margin: 0 2px 8px; white-space: nowrap;");
     expect(styles).toContain("margin-bottom: 4px; white-space: nowrap;");
     expect(styles).toContain("-webkit-mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent);");
     expect(styles).toContain(
