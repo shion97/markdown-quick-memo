@@ -109,23 +109,23 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::Destroyed = event {
-                if let Ok(mut workspace) = window.state::<AppState>().workspace.lock() {
-                    workspace.ready_windows.remove(window.label());
-                    if workspace.last_window == window.label() {
-                        workspace.last_window = workspace
-                            .ready_windows
-                            .iter()
-                            .next()
-                            .cloned()
-                            .unwrap_or_default();
-                    }
+            if let WindowEvent::Destroyed = event
+                && let Ok(mut workspace) = window.state::<AppState>().workspace.lock()
+            {
+                workspace.ready_windows.remove(window.label());
+                if workspace.last_window == window.label() {
+                    workspace.last_window = workspace
+                        .ready_windows
+                        .iter()
+                        .next()
+                        .cloned()
+                        .unwrap_or_default();
                 }
             }
-            if let WindowEvent::Focused(true) = event {
-                if let Ok(mut workspace) = window.state::<AppState>().workspace.lock() {
-                    workspace.last_window = window.label().into();
-                }
+            if let WindowEvent::Focused(true) = event
+                && let Ok(mut workspace) = window.state::<AppState>().workspace.lock()
+            {
+                workspace.last_window = window.label().into();
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppState>();

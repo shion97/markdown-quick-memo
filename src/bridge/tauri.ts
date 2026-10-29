@@ -73,7 +73,7 @@ export const backend = {
     invoke("exit_response", { accepted, sessionSnapshot }),
   dragTab: (): Promise<TabDragResult> => invoke("drag_tab"),
   transferTab: (documentId: string, snapshot: unknown, target: string | null, x: number, y: number, index: number): Promise<TabTransfer> =>
-    invoke("transfer_tab", { documentId, snapshot, target, x, y, index }),
+    invoke("transfer_tab", { documentId, snapshot, target, position: { x, y }, index }),
   transferStatus: (documentId: string): Promise<"pending" | "accepted" | "cancelled"> => invoke("transfer_status", { documentId }),
   cancelTransfer: (documentId: string): Promise<void> => invoke("cancel_transfer", { documentId }),
   pendingTransfer: (): Promise<TabTransfer | null> => invoke("pending_transfer"),
