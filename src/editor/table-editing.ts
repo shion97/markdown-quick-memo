@@ -225,6 +225,7 @@ function deleteCellText(view: EditorView, forward: boolean): boolean {
 export type TableAction = "row-before" | "row-after" | "row-delete" | "row-up" | "row-down" |
   "column-before" | "column-after" | "column-delete" | "column-left" | "column-right" |
   "align-left" | "align-center" | "align-right" | "sort-asc" | "sort-desc" |
+  "table-clear" | "table-delete" | `table-align-${TableAlignment}` |
   "select-cell" | "select-row" | "select-column" | "select-table";
 
 export function runTableAction(view: EditorView, action: TableAction, coordinate?: CellCoordinate): boolean {
@@ -241,10 +242,18 @@ export function runTableAction(view: EditorView, action: TableAction, coordinate
     return true;
   }
   if (view.state.readOnly) return false;
+  if (action === "table-delete" || (action === "column-delete" && table.columns === 1)) {
+    view.dispatch({ changes: { from: table.from, to: table.to }, selection: { anchor: table.from }, effects: tableInteractionEffect.of(null), annotations: isolateHistory.of("full"), userEvent: "input.table" });
+    return true;
+  }
   const rows = tableMatrix(table);
   const alignments = [...table.alignments];
   const target = { ...cell };
-  if (action === "row-before" || action === "row-after") {
+  if (action === "table-clear") {
+    rows.forEach(row => row.fill(""));
+  } else if (action.startsWith("table-align-")) {
+    alignments.fill(action.slice("table-align-".length) as TableAlignment);
+  } else if (action === "row-before" || action === "row-after") {
     if (action === "row-before" && cell.row === 0) return false;
     target.row = Math.max(1, cell.row + (action === "row-after" ? 1 : 0));
     rows.splice(target.row, 0, Array.from({ length: table.columns }, () => ""));
@@ -262,10 +271,6 @@ export function runTableAction(view: EditorView, action: TableAction, coordinate
     rows.forEach(row => row.splice(target.column, 0, ""));
     alignments.splice(target.column, 0, "left");
   } else if (action === "column-delete") {
-    if (table.columns === 1) {
-      view.dispatch({ changes: { from: table.from, to: table.to }, selection: { anchor: table.from }, effects: tableInteractionEffect.of(null), annotations: isolateHistory.of("full"), userEvent: "input.table" });
-      return true;
-    }
     rows.forEach(row => row.splice(cell.column, 1));
     alignments.splice(cell.column, 1);
     target.column = Math.min(cell.column, alignments.length - 1);
@@ -322,6 +327,7 @@ const menuActions: [TableAction, string][] = [
   ["column-before", "列を左に挿入"], ["column-after", "列を右に挿入"], ["column-delete", "列を削除"], ["column-left", "列を左へ移動"], ["column-right", "列を右へ移動"],
   ["align-left", "左寄せ"], ["align-center", "中央寄せ"], ["align-right", "右寄せ"], ["sort-asc", "この列で昇順に並べ替え"], ["sort-desc", "この列で降順に並べ替え"],
   ["select-cell", "セルを選択"], ["select-row", "行を選択"], ["select-column", "列を選択"], ["select-table", "表全体を選択"],
+  ["table-clear", "要素の削除"], ["table-delete", "表の削除"],
 ];
 
 interface TableCallbacks { onInsertTable: () => void }
@@ -416,7 +422,7 @@ export function tableEditing(callbacks: TableCallbacks): Extension {
         addButton(parent, label, () => { runTableAction(this.view, action, target.cell); }, disabled);
       };
       if (target) {
-        for (const [group, label] of [["row", "行"], ["column", "列"]] as const) {
+        for (const [group, label] of [["row", "行"], ["column", "列"], ["table", "全選択"]] as const) {
           const button = addButton(menu, label, () => {
             const alreadyOpen = this.submenuButton === button;
             this.closeSubmenu();
@@ -432,7 +438,7 @@ export function tableEditing(callbacks: TableCallbacks): Extension {
             alignmentLabel.className = "mqm-table-menu-label";
             alignmentLabel.textContent = "アライメント";
             submenu.append(alignmentLabel);
-            for (const [action, actionLabel] of menuActions) if (action.startsWith("align-")) addAction(submenu, action, actionLabel);
+            for (const [action, actionLabel] of menuActions) if (action.startsWith("align-")) addAction(submenu, group === "table" ? `table-${action}` as TableAction : action, actionLabel);
             menu.append(submenu);
             this.submenu = submenu;
             this.submenuButton = button;
@@ -453,7 +459,7 @@ export function tableEditing(callbacks: TableCallbacks): Extension {
           arrow.setAttribute("aria-hidden", "true");
           button.append(arrow);
         }
-        for (const [action, label] of menuActions) if (action === "select-cell" || action === "select-table") addAction(menu, action, label);
+        for (const [action, label] of menuActions) if (action === "select-cell") addAction(menu, action, label);
       }
       else addButton(menu, "表を挿入", callbacks.onInsertTable);
       menu.addEventListener("keydown", event => {

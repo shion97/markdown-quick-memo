@@ -14,7 +14,7 @@ import {
 } from "./math";
 import { parseQuotePrefix } from "./quote-prefix";
 import { markdownLink } from "./links";
-import { tableBreakRanges, tableFromLine, tableRowRanges, type TableAlignment } from "./tables";
+import { findTable, tableBreakRanges, tableFromLine, tableRowRanges, type TableAlignment } from "./tables";
 import { tableCellSelected, tableInteraction, tableInteractionEffect } from "./table-editing";
 
 class MathWidget extends WidgetType {
@@ -548,6 +548,8 @@ function inlineMarkerDecorations(
     to: segment.to,
     enter: (node) => {
       if (/^(?:ATXHeading[1-6]|SetextHeading[12])$/.test(node.name)) {
+        // 表直下のハイフンがSetext見出しと解釈されても、セルの装飾を分断しない。
+        if (node.name.startsWith("SetextHeading") && findTable(state, node.from)) return false;
         const marker = node.node.getChild("HeaderMark");
         // 数式内の = や --- を見出し記号と誤認した場合、前の本文も太字にしない。
         if (marker && !mathRanges.some((math) =>
