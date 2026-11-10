@@ -32,6 +32,19 @@ function press(view: EditorView, key: string, shiftKey = false): boolean {
 afterEach(() => { views.splice(0).forEach(view => view.destroy()); vi.useRealTimers(); document.body.replaceChildren(); });
 
 describe("表の編集", () => {
+  it("表の直下でリストを入力してもセル装飾と原文を維持する", () => {
+    const view = create(source + "\n", source.length + 1);
+    for (const text of ["-", " ", "項目"]) {
+      const position = view.state.selection.main.head;
+      view.dispatch({ changes: { from: position, insert: text }, selection: { anchor: position + text.length }, userEvent: "input.type" });
+      expect(view.dom.querySelectorAll(".mqm-table-cell")).toHaveLength(6);
+      expect(view.dom.querySelector(".mqm-table-row .mqm-heading-content")).toBeNull();
+      expect(view.dom.querySelectorAll(".mqm-table-row")).toHaveLength(3);
+    }
+    expect(view.state.doc.toString()).toBe(source + "\n- 項目");
+    expect(view.dom.querySelectorAll(".mqm-list-line")).toHaveLength(1);
+  });
+
   it.each(["Enter", "ArrowDown"])("最下行の%sは空行のない末尾から抜け、Undoで戻せる", key => {
     const view = create(source, source.indexOf("別名"));
     expect(press(view, key)).toBe(true);
@@ -261,6 +274,39 @@ describe("表の編集", () => {
     expect(findTable(view.state, 0)?.alignments).toEqual(["left", "center"]);
     expect(document.querySelector('[role="menu"]')).toBeNull();
     undo(view);
+    expect(view.state.doc.toString()).toBe(source);
+  });
+
+  it.each(["要素の削除", "表の削除", "中央寄せ"])("全選択メニューの%sを表全体へ適用しUndoで戻せる", label => {
+    const text = "前文\n\n" + source + "\n\n後文";
+    const view = create(text, text.indexOf("名前"));
+    view.dom.querySelector<HTMLElement>('[data-table-cell="1:1"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    const menu = document.querySelector<HTMLElement>('[aria-label="表の操作"]')!;
+    const button = menu.querySelector<HTMLButtonElement>('[data-table-menu-group="table"]')!;
+    expect(button.textContent).toContain("全選択");
+    button.focus();
+    button.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true, cancelable: true }));
+    const submenu = menu.querySelector<HTMLElement>('[aria-label="全選択の操作"]')!;
+    expect(submenu.textContent).toContain("アライメント");
+    [...submenu.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === label)!.click();
+    const table = findTable(view.state, text.indexOf("|"));
+    if (label === "要素の削除") expect(table?.rows.map(row => row.cells.map(cell => cell.text))).toEqual([["", ""], ["", ""], ["", ""]]);
+    else if (label === "表の削除") expect(view.state.doc.toString()).toBe("前文\n\n\n\n後文");
+    else expect(table?.alignments).toEqual(["center", "center"]);
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    undo(view);
+    expect(view.state.doc.toString()).toBe(text);
+  });
+
+  it("閲覧モードの全選択メニューは選択だけ許可する", () => {
+    const view = create(source, 2, true);
+    view.dom.querySelector<HTMLElement>('[data-table-cell="1:1"]')!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    document.querySelector<HTMLButtonElement>('[data-table-menu-group="table"]')!.click();
+    const submenu = document.querySelector<HTMLElement>('[aria-label="全選択の操作"]')!;
+    const buttons = [...submenu.querySelectorAll<HTMLButtonElement>("button")];
+    expect(buttons.filter(button => !button.disabled).map(button => button.textContent)).toEqual(["表全体を選択"]);
+    buttons.find(button => button.textContent === "表全体を選択")!.click();
+    expect(selectedTableText(view.state)).toBe("項目\t値\n名前\t2\n別名\t10");
     expect(view.state.doc.toString()).toBe(source);
   });
 
