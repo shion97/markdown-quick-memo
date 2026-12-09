@@ -16,6 +16,7 @@ export interface TreeEntry {
 export interface FileTreeSession {
   roots: string[];
   excluded: string[];
+  createdDirectories?: string[];
 }
 
 export interface ExistingDocument {
@@ -102,8 +103,8 @@ export const backend = {
   frontendReady: (): Promise<void> => invoke("frontend_ready"),
   openDocument: (path: string, documentId: string): Promise<DocumentPayload> =>
     invoke("open_document", { path, documentId }),
-  listTreeDirectory: (path: string): Promise<TreeEntry[]> =>
-    invoke("list_tree_directory", { path }),
+  listTreeDirectory: (path: string, createdDirectories: string[]): Promise<TreeEntry[]> =>
+    invoke("list_tree_directory", { path, createdDirectories }),
   createTreeEntry: (parent: string, name: string, directory: boolean): Promise<string> =>
     invoke("create_tree_entry", { parent, name, directory }),
   deleteTreeEntry: (path: string): Promise<boolean> =>

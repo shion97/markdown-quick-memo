@@ -96,6 +96,37 @@ describe("複数文書のタブ", () => {
     expect(root.querySelector("[role='tab'][aria-selected='true']")?.textContent).toContain("無題.md");
   });
 
+  it("空のルートを表示し、作成した空フォルダを配下へ追加する", async () => {
+    const { app, root } = application();
+    const folder = "C:\\空のルート";
+    const created = folder + "\\新規フォルダ";
+    dialogs.open.mockResolvedValueOnce(folder);
+    vi.spyOn(backend, "listTreeDirectory").mockImplementation(async (_path, createdDirectories) =>
+      createdDirectories?.includes(created.toLowerCase())
+        ? [{ name: "新規フォルダ", path: created, directory: true }]
+        : [],
+    );
+    const create = vi.spyOn(backend, "createTreeEntry").mockResolvedValue(created);
+    const row = (name: string) => Array.from(root.querySelectorAll<HTMLButtonElement>(".file-tree-row"))
+      .find((button) => button.textContent === name);
+
+    root.querySelector<HTMLButtonElement>("#choose-folder")!.click();
+    await vi.waitFor(() => expect(row("空のルート")?.getAttribute("aria-current")).toBe("true"));
+    row("空のルート")!.click();
+    expect(row("空のルート")!.getAttribute("aria-expanded")).toBe("false");
+    root.querySelector<HTMLButtonElement>("#create-tree-folder")!.click();
+    const form = root.querySelector<HTMLFormElement>("#files form")!;
+    form.querySelector("input")!.value = "新規フォルダ";
+    form.requestSubmit();
+
+    await vi.waitFor(() => expect(row("新規フォルダ")).toBeDefined());
+    expect(create).toHaveBeenCalledWith(folder, "新規フォルダ", true);
+    expect(row("新規フォルダ")!.closest("[hidden]")).toBeNull();
+    expect(app.sessionSnapshot().fileTree).toEqual({
+      roots: [folder], excluded: [], createdDirectories: [created.toLowerCase()],
+    });
+  });
+
   it("下部ツリーでフォルダを開閉し、選択先で作成したメモをタブに開く", async () => {
     const { root } = application();
     const folder = "C:\\ノート";
@@ -146,7 +177,7 @@ describe("複数文書のタブ", () => {
     dialogs.open.mockResolvedValue(second);
     choose.click();
     await vi.waitFor(() => expect(row("原本.md")).toBeDefined());
-    expect(list).toHaveBeenCalledWith(second);
+    expect(list).toHaveBeenCalledWith(second, expect.any(Array));
     expect(row("ノート")).toBeDefined();
     row("原本.md")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
     row("ワークスペースから削除")!.click();
