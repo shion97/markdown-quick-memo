@@ -1516,7 +1516,7 @@ dialog::backdrop {
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }
-.cm-content { caret-color: var(--accent); }
+.cm-editor .cm-cursor { border-left-color: light-dark(black, white); }
 @media (prefers-reduced-motion: reduce) {
   .tabs-panel, .outline-panel, button { transition: none; }
 }
