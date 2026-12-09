@@ -40,6 +40,12 @@ afterEach(() => {
 });
 
 describe("UI/UX改善", () => {
+  it("エディターのキャレットの色はライトテーマで黒、ダークテーマで白になる", () => {
+    const styles = readFileSync("src/styles.css", "utf8");
+    const cursorRule = styles.match(/\.cm-editor \.cm-cursor\s*\{([^}]*)\}/)?.[1];
+    expect(cursorRule).toContain("border-left-color: light-dark(black, white)");
+  });
+
   it("上部操作は説明付きのアイコンのみで、最大化は重なる四角形を使う", () => {
     const { root, button } = setup("本文", "C:\\memo.md");
     for (const action of ["toggle-tabs", "toggle-outline", "preview", "more"]) {
