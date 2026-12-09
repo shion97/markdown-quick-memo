@@ -22,6 +22,7 @@ import { parseQuotePrefix } from "./quote-prefix";
 interface Continuation {
   replacementFrom?: number;
   replacementTo?: number;
+  cursorOffset?: number;
   inserted: string;
 }
 
@@ -137,14 +138,43 @@ function inCodeBlock(view: EditorView, position: number): boolean {
   return node.name.includes("Code") && node.name !== "InlineCode";
 }
 
+const LATEX_ENVIRONMENT = /^([ \t]*)(?:(?:\$\$|\\\[)[ \t]*)?\\(begin|end)\{([A-Za-z][\w*.-]*)\}/;
+
+function latexContinuation(view: EditorView, lineNumber: number, beforeCursor: string): Continuation | null {
+  const begin = LATEX_ENVIRONMENT.exec(beforeCursor);
+  if (!begin || begin[2] !== "begin" || begin[0] !== beforeCursor) return null;
+
+  const [, indentation, , environment] = begin;
+  let depth = 1;
+  const doc = view.state.doc;
+  const remainingLines = lineNumber < doc.lines ? doc.iterLines(lineNumber + 1) : [];
+  for (const text of remainingLines) {
+    if (/^[ \t]*(?:\$\$|\\\]|```|~~~)/.test(text)) break;
+    const command = LATEX_ENVIRONMENT.exec(text);
+    if (command && command[3] === environment) {
+      depth += command[2] === "begin" ? 1 : -1;
+      if (depth === 0) return null;
+    }
+  }
+
+  const body = "\n" + indentation;
+  return {
+    inserted: body + "\n" + indentation + "\\end{" + environment + "}",
+    cursorOffset: body.length,
+  };
+}
+
 function insertContinuation(view: EditorView): boolean {
   const selection = view.state.selection.main;
-  if (!selection.empty || inCodeBlock(view, selection.head)) {
+  if (view.composing || !selection.empty || inCodeBlock(view, selection.head)) {
     return false;
   }
   const line = view.state.doc.lineAt(selection.head);
   const cursorOffset = selection.head - line.from;
-  const continuation = continuationForLine(line.text, cursorOffset);
+  const latex = selection.head === line.to
+    ? latexContinuation(view, line.number, line.text.slice(0, cursorOffset))
+    : null;
+  const continuation = latex ?? continuationForLine(line.text, cursorOffset);
   const replacementFrom =
     line.from + (continuation.replacementFrom ?? cursorOffset);
   const replacementTo = line.from + (continuation.replacementTo ?? cursorOffset);
@@ -155,7 +185,7 @@ function insertContinuation(view: EditorView): boolean {
       insert: continuation.inserted,
     },
     selection: {
-      anchor: replacementFrom + continuation.inserted.length,
+      anchor: replacementFrom + (continuation.cursorOffset ?? continuation.inserted.length),
     },
     userEvent: "input",
   });

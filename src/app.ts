@@ -34,6 +34,7 @@ import {
 } from "./editor/outline";
 import { RevisionTracker } from "./editor/revision";
 import { markdownTargetAt } from "./editor/links";
+import { FileTree } from "./file-tree";
 
 const DEFAULT_TITLE = "Markdown Quick Memo";
 const OUTLINE_MIN_WIDTH = 240;
@@ -41,6 +42,9 @@ const OUTLINE_MAX_WIDTH = 480;
 const OUTLINE_WIDTH_STEP = 40;
 const AUTO_SAVE_DELAY_MS = 1_000;
 const MIN_EDITOR_WIDTH = 560;
+const NEW_FILE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V4h9l5 5v11H5Zm9-16v5h5m-7 3v5m-2.5-2.5h5"/></svg>';
+const OPEN_FOLDER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5h7l2 2h8v3M3 19l4-9h15l-4 9H3Z"/></svg>';
+const NEW_FOLDER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5h7l2 2h9v13H3V7Zm9 4v6m-3-3h6"/></svg>';
 
 function fileName(path: string | null): string {
   if (!path) {
@@ -117,6 +121,7 @@ export class MarkdownQuickMemoApplication {
   private get collapsedOutlineKeys(): Set<string> { return this.activeTab.collapsed; }
   private readonly editorHost: HTMLElement;
   private readonly workspace: HTMLElement;
+  private readonly fileTree: FileTree;
   private readonly title: HTMLElement;
   private readonly status: HTMLElement;
   private readonly cursorPosition: HTMLElement;
@@ -139,6 +144,9 @@ export class MarkdownQuickMemoApplication {
     this.root.innerHTML = this.layout();
     this.editorHost = this.required("#editor");
     this.workspace = this.required("#workspace");
+    this.fileTree = new FileTree(this.required("#files"), (path) =>
+      this.performOperation(() => this.openRequestedPath(path)),
+    );
     this.title = this.required("#document-title");
     this.status = this.required("#status");
     this.cursorPosition = this.required("#cursor-position");
@@ -657,13 +665,37 @@ export class MarkdownQuickMemoApplication {
         </header>
         <div id="save-error" class="save-error" role="alert" hidden><span id="save-error-message"></span><button data-action="retry-save">再試行</button></div>
         <section id="workspace" class="workspace">
-          <aside id="tabs" class="tabs-panel" aria-label="タブ">
+          <aside id="tabs" class="tabs-panel" aria-label="タブとフォルダ">
             <div class="panel-resize-handle" data-resize-panel="tabs" title="ドラッグでタブの幅を変更" aria-hidden="true"></div>
-            <header class="tabs-header">
-              <h2>タブ</h2>
-            </header>
-            <div id="tab-list" role="tablist" aria-orientation="vertical"></div>
-            <button data-action="new-tab" class="new-tab" aria-label="新しいタブで新規">+</button>
+            <section class="tabs-section" aria-labelledby="tabs-heading">
+              <header class="tabs-header">
+                <h2 id="tabs-heading">タブ</h2>
+                <button type="button" data-action="new-tab" class="icon-button sidebar-icon" aria-label="新しいタブで新規" title="新しいタブで新規（Ctrl+Shift+N）">${NEW_FILE_ICON}</button>
+              </header>
+              <div id="tab-list" role="tablist" aria-labelledby="tabs-heading" aria-orientation="vertical"></div>
+            </section>
+            <section id="files" class="files-section" aria-labelledby="files-heading">
+              <header class="tabs-header">
+                <h2 id="files-heading">フォルダ</h2>
+                <div class="file-tree-actions">
+                  <button type="button" id="choose-folder" class="icon-button sidebar-icon" aria-label="フォルダを開く" title="フォルダを開く">${OPEN_FOLDER_ICON}</button>
+                  <button type="button" id="create-tree-file" class="icon-button sidebar-icon" aria-label="新しいファイルを作成" title="選択中のフォルダにファイルを作成" disabled>${NEW_FILE_ICON}</button>
+                  <button type="button" id="create-tree-folder" class="icon-button sidebar-icon" aria-label="新しいフォルダを作成" title="選択中のフォルダにフォルダを作成" disabled>${NEW_FOLDER_ICON}</button>
+                </div>
+              </header>
+              <form class="file-tree-form" hidden>
+                <fieldset>
+                  <input autocomplete="off" required />
+                  <button type="submit">作成</button>
+                  <button type="button">キャンセル</button>
+                </fieldset>
+              </form>
+              <p id="file-tree-notice" class="file-tree-notice" role="status"></p>
+              <div class="file-tree-scroll">
+                <ul id="file-tree"></ul>
+                <p class="file-tree-status file-tree-empty">フォルダを開くと Markdown ファイルを表示します。</p>
+              </div>
+            </section>
           </aside>
           <section id="editor" class="editor-host" aria-label="Markdown編集欄"><div id="empty-hint" class="empty-hint"><p>ここから書き始める</p><span>そのまま入力できます。Ctrl+Oで開く · Ctrl+Sで初回保存</span></div></section>
           <aside id="outline" class="outline-panel" aria-label="目次" hidden>
@@ -1053,6 +1085,7 @@ export class MarkdownQuickMemoApplication {
       tab.savePending = true;
       this.updateSaveStatus();
       const result = await backend.saveDocument(tab.editor.state.doc.toString(), tab.revision.current, requestedPath, tab.id);
+      if (result.path !== tab.path) this.fileTree.refreshForFile(result.path);
       tab.path = result.path;
       tab.saveError = null;
       const accepted = tab.revision.acceptSavedRevision(result.revision);
@@ -1102,6 +1135,7 @@ export class MarkdownQuickMemoApplication {
     }
     try {
       const payload = await backend.renameDocument(name, tab.id);
+      if (tab.path) this.fileTree.refreshForFile(tab.path);
       tab.path = payload.path;
       this.updateTitle();
     } catch (error) {

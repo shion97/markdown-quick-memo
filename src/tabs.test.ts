@@ -64,6 +64,60 @@ afterEach(() => {
 });
 
 describe("複数文書のタブ", () => {
+  it("タブ見出しのファイルアイコンから無題タブを開く", async () => {
+    const { root } = application();
+    const action = root.querySelector<HTMLButtonElement>(".tabs-header [aria-label='新しいタブで新規']");
+
+    expect(action?.querySelector("svg")).toBeInstanceOf(window.SVGElement);
+    action?.click();
+    await vi.waitFor(() => expect(root.querySelectorAll("[role='tab']")).toHaveLength(2));
+    expect(root.querySelector("[role='tab'][aria-selected='true']")?.textContent).toContain("無題.md");
+  });
+
+  it("下部ツリーでフォルダを開閉し、選択先で作成したメモをタブに開く", async () => {
+    const { root } = application();
+    const folder = "C:\\ノート";
+    const subfolder = folder + "\\下書き";
+    const newPath = subfolder + "\\計画.md";
+    const choose = root.querySelector<HTMLButtonElement>("#files [aria-label='フォルダを開く']")!;
+    expect(choose).not.toBeNull();
+    dialogs.open.mockResolvedValue(folder);
+    const list = vi.spyOn(backend, "listTreeDirectory").mockImplementation(async (path) => {
+      if (path === folder) return [{ name: "下書き", path: subfolder, directory: true }];
+      return creates.mock.calls.some(([, , directory]) => !directory)
+        ? [{ name: "計画.md", path: newPath, directory: false }]
+        : [];
+    });
+    const creates = vi.spyOn(backend, "createTreeEntry").mockImplementation(async (_parent, _name, directory) =>
+      directory ? subfolder + "\\資料" : newPath,
+    );
+    const load = vi.spyOn(backend, "openDocument").mockResolvedValue({ path: newPath, content: "" });
+    const row = (name: string) => Array.from(root.querySelectorAll<HTMLButtonElement>("#files button"))
+      .find((button) => button.textContent === name);
+    const add = async (action: string, name: string) => {
+      root.querySelector<HTMLButtonElement>("#files [aria-label='" + action + "']")!.click();
+      const form = root.querySelector<HTMLFormElement>("#files form")!;
+      form.querySelector("input")!.value = name;
+      form.requestSubmit();
+      await vi.waitFor(() => expect(form.hidden).toBe(true));
+    };
+
+    choose.click();
+    await vi.waitFor(() => expect(row("下書き")).toBeDefined());
+    row("下書き")!.click();
+    await vi.waitFor(() => expect(list).toHaveBeenCalledWith(subfolder));
+    expect(row("下書き")!.getAttribute("aria-expanded")).toBe("true");
+    await add("新しいフォルダを作成", "資料");
+    await add("新しいファイルを作成", "計画");
+    expect(creates.mock.calls).toEqual([[subfolder, "資料", true], [subfolder, "計画", false]]);
+    await vi.waitFor(() => expect(root.querySelector("[role='tab'][aria-selected='true']")?.textContent).toContain("計画.md"));
+    expect(load).toHaveBeenCalledWith(newPath, expect.any(String));
+    await vi.waitFor(() => expect(row("計画.md")).toBeDefined());
+    row("下書き")!.click();
+    expect(row("下書き")!.getAttribute("aria-expanded")).toBe("false");
+    expect(row("計画.md")!.closest("[hidden]")).not.toBeNull();
+  });
+
   it("ピン付きの独立幅サイドバーを使い、格納時は改行せず右端を開いてフェードする", () => {
     const { app, root } = application();
     const first = app.activeTab;
