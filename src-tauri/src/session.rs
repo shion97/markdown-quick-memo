@@ -21,6 +21,12 @@ pub struct SessionTab {
 pub struct FileTreeSession {
     pub roots: Vec<String>,
     pub excluded: Vec<String>,
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        rename = "createdDirectories"
+    )]
+    pub created_directories: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -236,6 +242,7 @@ mod tests {
         let tree = FileTreeSession {
             roots: vec!["C:\\one".into(), "C:\\two".into()],
             excluded: vec!["C:\\one\\excluded.md".into()],
+            created_directories: vec!["C:\\two\\empty".into()],
         };
         let snapshots = HashMap::from([(
             window_label.clone(),

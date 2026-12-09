@@ -26,7 +26,6 @@ export class FileTree {
   private readonly input: HTMLInputElement;
   private readonly fields: HTMLFieldSetElement;
   private readonly notice: HTMLElement;
-  private readonly empty: HTMLElement;
   private readonly place: HTMLElement;
   private readonly chooseButton: HTMLButtonElement;
   private readonly fileButton: HTMLButtonElement;
@@ -35,6 +34,7 @@ export class FileTree {
   private readonly roots = new Map<string, WorkspaceFolder>();
   private readonly expanded = new Set<string>();
   private readonly excluded = new Set<string>();
+  private readonly createdDirectories = new Set<string>();
   private selection: string | null = null;
   private createButton: HTMLButtonElement | null = null;
   private menuTarget: { button: HTMLButtonElement; entry: TreeEntry } | null = null;
@@ -46,7 +46,6 @@ export class FileTree {
     this.input = this.form.querySelector("input")!;
     this.fields = this.form.querySelector("fieldset")!;
     this.notice = panel.querySelector("#file-tree-notice")!;
-    this.empty = panel.querySelector(".file-tree-empty")!;
     this.place = panel.querySelector("#file-tree-place")!;
     this.chooseButton = panel.querySelector("#choose-folder")!;
     this.fileButton = panel.querySelector("#create-tree-file")!;
@@ -88,12 +87,17 @@ export class FileTree {
 
   snapshot(): FileTreeSession | undefined {
     if (!this.roots.size) return undefined;
-    return { roots: Array.from(this.roots.values(), (root) => root.path), excluded: Array.from(this.excluded) };
+    return {
+      roots: Array.from(this.roots.values(), (root) => root.path),
+      excluded: Array.from(this.excluded),
+      ...(this.createdDirectories.size ? { createdDirectories: Array.from(this.createdDirectories) } : {}),
+    };
   }
 
   restore(snapshot: FileTreeSession | undefined): void {
     if (!snapshot) return;
     for (const path of snapshot.excluded) this.excluded.add(pathKey(path));
+    for (const path of snapshot.createdDirectories ?? []) this.createdDirectories.add(pathKey(path));
     for (const path of snapshot.roots) this.addRoot(path);
     this.render();
   }
@@ -136,7 +140,7 @@ export class FileTree {
   }
 
   private async refresh(root: WorkspaceFolder): Promise<void> {
-    const request = backend.listTreeDirectory(root.path);
+    const request = backend.listTreeDirectory(root.path, Array.from(this.createdDirectories));
     root.pending = request;
     root.error = undefined;
     try {
@@ -154,24 +158,17 @@ export class FileTree {
 
   private render(): void {
     const focusedPath = this.tree.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.treePath : undefined;
-    const rows = Array.from(this.roots.values()).flatMap((root) => {
+    const rows = Array.from(this.roots.values(), (root) => {
       const name = root.path.split(/[\\/]/).filter(Boolean).at(-1) ?? root.path;
       const children = this.visibleEntries(root.entries);
-      if (!children.length && !root.error) return [];
       const row = this.createRow({ name, path: root.path, directory: true, children }, root);
       if (root.error) row.title = root.error;
-      return [row];
+      return row;
     });
     this.tree.replaceChildren(...rows);
     const buttons = Array.from(this.tree.querySelectorAll<HTMLButtonElement>("button"));
     if (this.selection && !buttons.some((button) => button.getAttribute("aria-current") === "true") &&
         !Array.from(this.roots.values()).some((root) => root.pending)) this.selectFolder(null, false);
-    this.empty.hidden = rows.length > 0;
-    this.empty.textContent = this.roots.size
-      ? Array.from(this.roots.values()).some((root) => root.pending)
-        ? "読み込み中…"
-        : "表示できる Markdown ファイルがありません。"
-      : "フォルダを開くと Markdown ファイルを表示します。";
     if (focusedPath) {
       buttons.find(
         (button) => button.dataset.treePath === focusedPath && !button.closest("[hidden]"),
@@ -181,10 +178,11 @@ export class FileTree {
 
   private visibleEntries(entries: TreeEntry[]): TreeEntry[] {
     return entries.flatMap((entry) => {
-      if (this.excluded.has(pathKey(entry.path))) return [];
+      const key = pathKey(entry.path);
+      if (this.excluded.has(key)) return [];
       if (!entry.directory) return [entry];
       const children = this.visibleEntries(entry.children ?? []);
-      return children.length ? [{ ...entry, children }] : [];
+      return children.length || this.createdDirectories.has(key) ? [{ ...entry, children }] : [];
     });
   }
 
@@ -278,6 +276,7 @@ export class FileTree {
     if (this.selection && containsPath(key, pathKey(this.selection))) this.selectFolder(null, false);
     if (disk) {
       for (const root of this.roots.keys()) if (containsPath(key, root)) this.roots.delete(root);
+      for (const created of this.createdDirectories) if (containsPath(key, created)) this.createdDirectories.delete(created);
       this.refreshForFile(entry.path);
     } else {
       this.roots.delete(key);
@@ -326,9 +325,24 @@ export class FileTree {
       const parent = this.selection ?? await open({ directory: true, multiple: false, title: "作成先フォルダを選択" });
       if (typeof parent !== "string") return;
       path = await backend.createTreeEntry(parent, name, directory);
-      this.excluded.delete(pathKey(path));
-      if (Array.from(this.roots.keys()).some((root) => containsPath(root, pathKey(parent)))) this.refreshForFile(path);
-      else this.addRoot(directory ? path : parent);
+      const key = pathKey(path);
+      const parentKey = pathKey(parent);
+      this.excluded.delete(key);
+      if (directory) this.createdDirectories.add(key);
+      const insideWorkspace = Array.from(this.roots.keys()).some((root) => containsPath(root, parentKey));
+      const parentExcluded = directory && Array.from(this.excluded).some((entry) => containsPath(entry, parentKey));
+      if (insideWorkspace && !parentExcluded) {
+        if (directory) {
+          let ancestor = parentKey;
+          while (ancestor) {
+            this.expanded.add(ancestor);
+            if (this.roots.has(ancestor)) break;
+            const separator = ancestor.lastIndexOf("\\");
+            ancestor = separator < 0 ? "" : ancestor.slice(0, separator);
+          }
+        }
+        this.refreshForFile(path);
+      } else this.addRoot(directory ? path : parent);
     } catch (error) {
       this.showNotice((directory ? "フォルダ" : "ファイル") + "を作成できませんでした。\n" + String(error), true);
       return;
@@ -338,7 +352,7 @@ export class FileTree {
       this.input.focus();
     }
     this.cancelCreation(directory);
-    if (directory) this.showNotice("フォルダを作成しました。Markdown ファイルを追加すると表示されます。");
+    if (directory) this.showNotice("フォルダを作成しました。");
     else await this.openFile(path);
   }
 

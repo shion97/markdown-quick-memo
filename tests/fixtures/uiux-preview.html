@@ -15,17 +15,19 @@ if (params.has('files')) {
     ]],
     [drafts, [{ name: '設計メモ.md', path: drafts + '\\設計メモ.md', directory: false }]],
   ]);
+  if (params.has('empty-folder-root')) entries.set(rootFolder, []);
   const originalInvoke = window.__TAURI_INTERNALS__.invoke;
   window.__TAURI_INTERNALS__.invoke = (command, args) =>
     command === 'plugin:dialog|open' && args.options.directory
       ? Promise.resolve(rootFolder)
       : originalInvoke(command, args);
-  const scan = (path) => (entries.get(path) ?? []).flatMap(entry => {
+  const scan = (path, createdDirectories) => (entries.get(path) ?? []).flatMap(entry => {
     if (!entry.directory) return [entry];
-    const children = scan(entry.path);
-    return children.length ? [{ ...entry, children }] : [];
+    const children = scan(entry.path, createdDirectories);
+    return children.length || createdDirectories.includes(entry.path.toLowerCase())
+      ? [{ ...entry, children }] : [];
   });
-  backend.listTreeDirectory = async (path) => scan(path);
+  backend.listTreeDirectory = async (path, createdDirectories) => scan(path, createdDirectories);
   backend.createTreeEntry = async (parent, name, directory) => {
     const filename = directory || /\.md$/i.test(name) ? name : name + '.md';
     const path = parent + '\\' + filename;
