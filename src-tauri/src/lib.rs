@@ -2,6 +2,7 @@ mod clipboard;
 mod commands;
 mod document;
 mod external_links;
+mod file_tree;
 mod launcher_protocol;
 mod lifecycle;
 mod pdf;
@@ -85,6 +86,8 @@ pub fn run() {
             commands::open_document,
             commands::save_document,
             commands::rename_document,
+            file_tree::list_tree_directory,
+            file_tree::create_tree_entry,
             commands::reveal_document,
             commands::local_image_data,
             commands::hide_window,

@@ -6,6 +6,12 @@ export interface DocumentPayload {
   content: string;
 }
 
+export interface TreeEntry {
+  name: string;
+  path: string;
+  directory: boolean;
+}
+
 export interface HotkeyStatus {
   shortcut: string;
   registered: boolean;
@@ -83,6 +89,10 @@ export const backend = {
   frontendReady: (): Promise<void> => invoke("frontend_ready"),
   openDocument: (path: string, documentId: string): Promise<DocumentPayload> =>
     invoke("open_document", { path, documentId }),
+  listTreeDirectory: (path: string): Promise<TreeEntry[]> =>
+    invoke("list_tree_directory", { path }),
+  createTreeEntry: (parent: string, name: string, directory: boolean): Promise<string> =>
+    invoke("create_tree_entry", { parent, name, directory }),
   saveDocument: (
     content: string,
     revision: number,
