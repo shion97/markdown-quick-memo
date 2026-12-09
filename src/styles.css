@@ -1335,10 +1335,12 @@ dialog::backdrop {
 .tab-editor { height: 100%; min-width: 0; background: var(--app-background); }
 .tab-editor[hidden] { display: none; }
 .tabs-panel {
+  --file-tree-reserved-height: 115px;
   position: absolute; inset: 0 auto 0 0; z-index: 9; width: var(--tabs-width, 240px);
   display: flex; flex-direction: column; overflow: hidden; padding: 12px; background: var(--tabs-background);
   border-right: 1px solid var(--border-strong); transition: width 140ms ease, padding 140ms ease;
 }
+.tabs-panel:has(.file-tree-form:not([hidden])) { --file-tree-reserved-height: 156px; }
 .tabs-header {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   min-width: 0; min-height: 22px; margin: 0 2px 8px; white-space: nowrap;
@@ -1378,19 +1380,34 @@ dialog::backdrop {
   flex-direction: column;
   min-height: 0;
 }
-.tabs-section { max-height: 45%; }
+.tabs-section {
+  flex: 0 1 var(--tabs-section-height, auto);
+  max-height: min(var(--tabs-section-height, 45%), calc(100% - var(--file-tree-reserved-height)));
+}
+.sidebar-divider {
+  flex: 0 0 9px;
+  display: grid;
+  align-items: center;
+  cursor: row-resize;
+  touch-action: none;
+}
+.sidebar-divider::before {
+  content: "";
+  border-top: 1px solid var(--border);
+}
+.sidebar-divider:is(:hover, :focus-visible)::before,
+.sidebar-resizing .sidebar-divider::before { border-color: var(--focus-ring); }
+.sidebar-resizing,
+.sidebar-resizing * { cursor: row-resize; user-select: none; }
 .files-section {
   flex: 1;
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
 }
 .tabs-header { flex-shrink: 0; }
 .tabs-panel .sidebar-icon { padding: 5px; }
 .sidebar-icon:disabled { opacity: .45; }
 .file-tree-actions { display: flex; gap: 2px; }
 #tab-list,
-.file-tree-scroll { min-height: 0; overflow: auto; }
+.file-tree-scroll { flex: 1; min-height: 0; overflow: auto; }
 #file-tree,
 #file-tree ul { list-style: none; margin: 0; padding: 0; }
 #file-tree ul {
@@ -1409,7 +1426,7 @@ dialog::backdrop {
   background: transparent;
   border-color: transparent;
 }
-.file-tree-row:hover { background: var(--surface-raised); }
+.file-tree-row:is(:hover, .tree-context-active) { background: var(--surface-raised); }
 .file-tree-row[aria-current="true"] { background: var(--selection); }
 .file-tree-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-tree-row svg {
@@ -1433,7 +1450,8 @@ dialog::backdrop {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.file-tree-notice { color: var(--error); white-space: pre-line; }
+.file-tree-notice { white-space: pre-line; }
+.file-tree-notice.is-error { color: var(--error); }
 .file-tree-notice:empty { padding: 0; }
 #file-tree:not(:empty) + .file-tree-empty { display: none; }
 .file-tree-form fieldset {
@@ -1458,6 +1476,23 @@ dialog::backdrop {
 }
 .file-tree-form input::placeholder { color: var(--muted); opacity: 1; }
 .file-tree-form button { padding: 4px 7px; font-size: 12px; }
+#file-tree-place {
+  width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-tree-menu {
+  position: fixed;
+  inset: auto;
+  min-width: 174px;
+  width: max-content;
+  max-width: calc(100vw - 8px);
+}
+.file-tree-menu button { display: block; width: 100%; text-align: start; }
+.file-tree-menu button:first-child { color: var(--error); }
 .tabs-auto-collapsed:not(.tabs-open) .tabs-panel:not(:hover):not(:focus-within):not(.tabs-navigation-active):not(.tabs-drag-over) .tab-select {
   padding-inline: 8px 4px; text-overflow: clip;
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent);

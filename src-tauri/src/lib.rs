@@ -88,6 +88,7 @@ pub fn run() {
             commands::rename_document,
             file_tree::list_tree_directory,
             file_tree::create_tree_entry,
+            file_tree::delete_tree_entry,
             commands::reveal_document,
             commands::local_image_data,
             commands::hide_window,

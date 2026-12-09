@@ -42,6 +42,9 @@ const OUTLINE_MAX_WIDTH = 480;
 const OUTLINE_WIDTH_STEP = 40;
 const AUTO_SAVE_DELAY_MS = 1_000;
 const MIN_EDITOR_WIDTH = 560;
+const MIN_TABS_SECTION_HEIGHT = 44;
+const MIN_FILE_TREE_HEIGHT = 115;
+const SIDEBAR_RESIZE_STEP = 16;
 const NEW_FILE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V4h9l5 5v11H5Zm9-16v5h5m-7 3v5m-2.5-2.5h5"/></svg>';
 const OPEN_FOLDER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5h7l2 2h8v3M3 19l4-9h15l-4 9H3Z"/></svg>';
 const NEW_FOLDER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5h7l2 2h9v13H3V7Zm9 4v6m-3-3h6"/></svg>';
@@ -77,6 +80,7 @@ function modeIcon(previewEnabled: boolean) {
 
 interface DocumentTab {
   id: string;
+  workspaceFile: boolean;
   host: HTMLElement;
   editor: EditorView;
   path: string | null;
@@ -145,7 +149,7 @@ export class MarkdownQuickMemoApplication {
     this.editorHost = this.required("#editor");
     this.workspace = this.required("#workspace");
     this.fileTree = new FileTree(this.required("#files"), (path) =>
-      this.performOperation(() => this.openRequestedPath(path)),
+      this.performOperation(() => this.openRequestedPath(path, false, true)),
     );
     this.title = this.required("#document-title");
     this.status = this.required("#status");
@@ -163,12 +167,12 @@ export class MarkdownQuickMemoApplication {
     this.updateOutlineWidth(0);
   }
 
-  private createTab(id: string = window.crypto.randomUUID()): DocumentTab {
+  private createTab(id: string = window.crypto.randomUUID(), workspaceFile = false): DocumentTab {
     const host = document.createElement("div");
     host.className = "tab-editor";
     this.editorHost.append(host);
     const tab: DocumentTab = {
-      id, host, editor: undefined as unknown as EditorView, path: null,
+      id, host, workspaceFile, editor: undefined as unknown as EditorView, path: null,
       revision: new RevisionTracker(), timer: undefined, saving: null, savePending: false, saveError: null,
       collapsed: new Set(), scrollTop: 0, scrollLeft: 0,
     };
@@ -225,7 +229,9 @@ export class MarkdownQuickMemoApplication {
   private renderTabs(): void {
     const list = this.required("#tab-list");
     const focused = list.contains(document.activeElement);
-    list.replaceChildren(...this.tabs.map((tab) => {
+    const visible = this.tabs.filter((tab) => !tab.workspaceFile);
+    const focusableTab = this.activeTab.workspaceFile ? visible[0] : this.activeTab;
+    list.replaceChildren(...visible.map((tab) => {
       const row = document.createElement("div");
       row.className = "tab-row";
       row.dataset.tabId = tab.id;
@@ -234,7 +240,7 @@ export class MarkdownQuickMemoApplication {
       button.type = "button";
       button.setAttribute("role", "tab");
       button.setAttribute("aria-selected", String(tab === this.activeTab));
-      button.tabIndex = tab === this.activeTab ? 0 : -1;
+      button.tabIndex = tab === focusableTab ? 0 : -1;
       button.title = tab.path ?? "無題.md";
       button.textContent = `${tab.revision.dirty ? "● " : ""}${fileName(tab.path)}`;
       const close = document.createElement("button");
@@ -249,9 +255,11 @@ export class MarkdownQuickMemoApplication {
   }
 
   private focusTabButton(): void {
-    const button = this.required<HTMLButtonElement>(".tab-select[aria-selected='true']");
-    button.focus();
-    button.scrollIntoView?.({ block: "nearest" });
+    const button = this.root.querySelector<HTMLButtonElement>(".tab-select[tabindex='0']");
+    if (button) {
+      button.focus();
+      button.scrollIntoView?.({ block: "nearest" });
+    } else this.required<HTMLButtonElement>("#tabs [data-action='new-tab']").focus();
   }
 
   private stopTabNavigation(): void {
@@ -286,9 +294,10 @@ export class MarkdownQuickMemoApplication {
       action = () => { if (!event.repeat) void this.performOperation(() => key === "n" ? this.newTab() : this.openDocument(true)); };
     } else if (this.tabsNavigationActive && event.ctrlKey && !event.shiftKey && (key === "arrowup" || key === "arrowdown")) {
       action = () => {
-        const index = this.tabs.indexOf(this.activeTab);
-        const next = Math.max(0, Math.min(this.tabs.length - 1, index + (key === "arrowdown" ? 1 : -1)));
-        this.selectTab(this.tabs[next]!, false);
+        const visible = this.tabs.filter((tab) => !tab.workspaceFile);
+        const index = visible.indexOf(this.activeTab);
+        const next = Math.max(0, Math.min(visible.length - 1, index + (key === "arrowdown" ? 1 : -1)));
+        if (visible[next]) this.selectTab(visible[next], false);
       };
     } else if (this.tabsNavigationActive && !event.ctrlKey && (key === "enter" || key === "escape")) {
       action = () => { this.stopTabNavigation(); this.editor.focus(); };
@@ -327,6 +336,7 @@ export class MarkdownQuickMemoApplication {
     if (!(await this.confirmDiscardOrSave())) { this.selectTab(previous); return; }
     if (this.tabs.length === 1) {
       if (this.initialized) await backend.clearDocument(tab.id);
+      tab.workspaceFile = false;
       this.setDocument("", null);
       setPreviewOnly(this.editor, false);
       this.updatePreviewButton();
@@ -349,12 +359,12 @@ export class MarkdownQuickMemoApplication {
   }
 
   private tabIndexAt(clientY: number): number {
-    const rows = Array.from(this.required("#tab-list").children);
-    const index = rows.findIndex((row) => {
+    const rows = Array.from(this.required("#tab-list").querySelectorAll<HTMLElement>(".tab-row"));
+    const target = rows.find((row) => {
       const rect = row.getBoundingClientRect();
       return clientY < rect.top + rect.height / 2;
     });
-    return index < 0 ? rows.length : index;
+    return target ? this.tabs.findIndex((tab) => tab.id === target.dataset.tabId) : this.tabs.length;
   }
 
   private async dragTab(tab: DocumentTab): Promise<void> {
@@ -533,6 +543,7 @@ export class MarkdownQuickMemoApplication {
     ]);
     this.initialized = true;
     await backend.frontendReady();
+    this.fileTree.restore(bootstrap.session?.fileTree);
     if (incoming) await this.receiveTab(incoming, true);
     if (restoreFailures.length > 0) {
       await message(
@@ -546,9 +557,10 @@ export class MarkdownQuickMemoApplication {
   private async restoreWindowSession(session: WindowSession): Promise<string[]> {
     const failures: string[] = [];
     const restored = new Map<number, DocumentTab>();
+    const placeholder = this.activeTab;
     for (const [index, snapshot] of session.tabs.entries()) {
-      const reuse = this.isReusableEmptyTab(this.activeTab);
-      const tab = reuse ? this.activeTab : this.createTab();
+      const reuse = !snapshot.workspace && this.isReusableEmptyTab(placeholder);
+      const tab = reuse ? placeholder : this.createTab(undefined, snapshot.workspace);
       try {
         if (!reuse) await backend.registerDocument(tab.id);
         const payload = await backend.openDocument(snapshot.path, tab.id);
@@ -674,17 +686,19 @@ export class MarkdownQuickMemoApplication {
               </header>
               <div id="tab-list" role="tablist" aria-labelledby="tabs-heading" aria-orientation="vertical"></div>
             </section>
+            <div class="sidebar-divider" role="separator" aria-label="タブとワークスペースの境界" aria-orientation="horizontal" tabindex="0"></div>
             <section id="files" class="files-section" aria-labelledby="files-heading">
               <header class="tabs-header">
-                <h2 id="files-heading">フォルダ</h2>
+                <h2 id="files-heading">ワークスペース</h2>
                 <div class="file-tree-actions">
                   <button type="button" id="choose-folder" class="icon-button sidebar-icon" aria-label="フォルダを開く" title="フォルダを開く">${OPEN_FOLDER_ICON}</button>
-                  <button type="button" id="create-tree-file" class="icon-button sidebar-icon" aria-label="新しいファイルを作成" title="選択中のフォルダにファイルを作成" disabled>${NEW_FILE_ICON}</button>
-                  <button type="button" id="create-tree-folder" class="icon-button sidebar-icon" aria-label="新しいフォルダを作成" title="選択中のフォルダにフォルダを作成" disabled>${NEW_FOLDER_ICON}</button>
+                  <button type="button" id="create-tree-file" class="icon-button sidebar-icon" aria-label="新しいファイルを作成" title="新しいファイルを作成">${NEW_FILE_ICON}</button>
+                  <button type="button" id="create-tree-folder" class="icon-button sidebar-icon" aria-label="新しいフォルダを作成" title="新しいフォルダを作成">${NEW_FOLDER_ICON}</button>
                 </div>
               </header>
               <form class="file-tree-form" hidden>
                 <fieldset>
+                  <span id="file-tree-place"></span>
                   <input autocomplete="off" required />
                   <button type="submit">作成</button>
                   <button type="button">キャンセル</button>
@@ -694,6 +708,10 @@ export class MarkdownQuickMemoApplication {
               <div class="file-tree-scroll">
                 <ul id="file-tree"></ul>
                 <p class="file-tree-status file-tree-empty">フォルダを開くと Markdown ファイルを表示します。</p>
+              </div>
+              <div id="file-tree-menu" class="popover file-tree-menu" role="menu" aria-label="ファイルとフォルダの操作" hidden>
+                <button type="button" role="menuitem" data-tree-command="delete">削除</button>
+                <button type="button" role="menuitem" data-tree-command="exclude">ワークスペースから削除</button>
               </div>
             </section>
           </aside>
@@ -738,6 +756,7 @@ export class MarkdownQuickMemoApplication {
   private bindActions(): void {
     this.bindPanelResize("tabs");
     this.bindPanelResize("outline");
+    this.bindSidebarDivider();
     this.root.addEventListener(
       "keydown",
       (event) => {
@@ -1004,6 +1023,7 @@ export class MarkdownQuickMemoApplication {
       return;
     }
     if (this.initialized) await backend.clearDocument(this.activeTab.id);
+    this.activeTab.workspaceFile = false;
     this.setDocument("", null);
   }
 
@@ -1028,24 +1048,35 @@ export class MarkdownQuickMemoApplication {
     return this.tabs.find((tab) => tab.path && normalizedPath(tab.path) === requested);
   }
 
-  private async openRequestedPath(path: string, newTab = false): Promise<DocumentTab | null> {
+  private async openRequestedPath(path: string, newTab = false, fromWorkspace = false): Promise<DocumentTab | null> {
     try {
-      const local = this.localTabForPath(path);
+      let local = this.localTabForPath(path);
+      if (!local && this.initialized) {
+        const existing = await backend.focusExisting(path);
+        if (existing && existing.windowLabel !== this.windowLabel) return null;
+        if (existing) local = this.tabs.find((tab) => tab.id === existing.documentId);
+      }
       if (local) {
+        if (!fromWorkspace) local.workspaceFile = false;
         this.selectTab(local);
         return local;
       }
-      if (this.initialized && await backend.focusExisting(path)) return null;
-      const reuse = !newTab && this.isReusableEmptyTab(this.activeTab);
-      const tab = reuse ? this.activeTab : this.createTab();
+      const workspaceTab = fromWorkspace ? this.tabs.find((candidate) => candidate.workspaceFile) : undefined;
+      if (workspaceTab) {
+        if (workspaceTab.saving) await workspaceTab.saving;
+        if (workspaceTab.revision.dirty && !await this.saveDocument(false, workspaceTab)) return null;
+      }
+      const available = workspaceTab ?? (!fromWorkspace && !newTab && this.isReusableEmptyTab(this.activeTab)
+        ? this.activeTab : undefined);
+      const tab = available ?? this.createTab(undefined, fromWorkspace);
       try {
-        if (!reuse && this.initialized) await backend.registerDocument(tab.id);
+        if (!available && this.initialized) await backend.registerDocument(tab.id);
         const payload = await backend.openDocument(path, tab.id);
         this.selectTab(tab);
         this.loadPayload(payload);
         return tab;
       } catch (error) {
-        if (!reuse) {
+        if (!available) {
           if (this.initialized) {
             await backend.releaseDocument(tab.id).catch(() => undefined);
           }
@@ -1258,12 +1289,15 @@ export class MarkdownQuickMemoApplication {
       0,
       savedTabs.findIndex((tab) => tab.id === activeTabId),
     );
+    const fileTree = this.fileTree.snapshot();
     return {
       tabs: savedTabs.map((tab) => ({
         path: tab.path,
         preview: tab.editor.state.readOnly,
+        ...(tab.workspaceFile ? { workspace: true } : {}),
       })),
       activeTab,
+      ...(fileTree ? { fileTree } : {}),
     };
   }
 
@@ -1612,6 +1646,43 @@ export class MarkdownQuickMemoApplication {
     }
     this.updateTabPanel();
     this.editor.focus();
+  }
+
+  private bindSidebarDivider(): void {
+    const panel = this.required("#tabs");
+    const tabs = this.required(".tabs-section");
+    const handle = this.required(".sidebar-divider");
+    let drag: { pointerId: number; startY: number; height: number } | null = null;
+    const setHeight = (height: number) => {
+      const maximum = Math.max(MIN_TABS_SECTION_HEIGHT, panel.clientHeight - MIN_FILE_TREE_HEIGHT);
+      panel.style.setProperty("--tabs-section-height", Math.max(MIN_TABS_SECTION_HEIGHT, Math.min(maximum, height)) + "px");
+    };
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || drag || this.operationPending || this.exitLocked) return;
+      event.preventDefault();
+      handle.setPointerCapture(event.pointerId);
+      drag = { pointerId: event.pointerId, startY: event.clientY, height: tabs.getBoundingClientRect().height };
+      panel.classList.add("sidebar-resizing");
+    });
+    handle.addEventListener("pointermove", (event) => {
+      if (drag?.pointerId === event.pointerId) setHeight(drag.height + event.clientY - drag.startY);
+    });
+    const finish = () => {
+      if (!drag) return;
+      const pointerId = drag.pointerId;
+      drag = null;
+      panel.classList.remove("sidebar-resizing");
+      if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+    };
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"] as const) {
+      handle.addEventListener(type, (event) => { if (event.pointerId === drag?.pointerId) finish(); });
+    }
+    window.addEventListener("blur", finish);
+    handle.addEventListener("keydown", (event) => {
+      if (event.ctrlKey || event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+      event.preventDefault();
+      setHeight(tabs.getBoundingClientRect().height + (event.key === "ArrowUp" ? -SIDEBAR_RESIZE_STEP : SIDEBAR_RESIZE_STEP));
+    });
   }
 
   private bindPanelResize(panel: "tabs" | "outline"): void {

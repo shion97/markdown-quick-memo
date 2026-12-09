@@ -1,6 +1,6 @@
 #[cfg(test)]
 mod tests {
-    use super::{create_tree_entry, list_tree_directory};
+    use super::{create_tree_entry, scan_tree};
     use std::fs;
     use tempfile::tempdir;
 
@@ -16,15 +16,27 @@ mod tests {
         assert!(std::path::Path::new(&folder).is_dir());
         assert_eq!(fs::read_to_string(&memo).unwrap(), "");
         assert!(memo.ends_with("計画.md"));
-        let entries = list_tree_directory(path.clone()).unwrap();
+        let entries = scan_tree(root.path()).unwrap();
         assert_eq!(
             entries
                 .iter()
                 .map(|entry| entry.name.as_str())
                 .collect::<Vec<_>>(),
-            ["下書き", "previous.MD", "計画.md"]
+            ["previous.MD", "計画.md"]
         );
+        let nested = root.path().join("下書き").join("深い階層");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("image.png"), "").unwrap();
+        assert!(
+            !scan_tree(root.path())
+                .unwrap()
+                .iter()
+                .any(|entry| entry.directory)
+        );
+        fs::write(nested.join("notes.md"), "").unwrap();
+        let entries = scan_tree(root.path()).unwrap();
         assert!(entries[0].directory);
+        assert_eq!(entries[0].name, "下書き");
         assert!(create_tree_entry(path.clone(), "previous.MD".into(), false).is_err());
         assert!(create_tree_entry(path.clone(), "../outside".into(), true).is_err());
         assert!(create_tree_entry(path.clone(), "memo:stream".into(), false).is_err());
@@ -36,7 +48,8 @@ mod tests {
     }
 }
 use serde::Serialize;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, DirEntry, OpenOptions};
+use std::io;
 use std::path::Path;
 
 #[derive(Serialize)]
@@ -44,6 +57,8 @@ pub struct TreeEntry {
     name: String,
     path: String,
     directory: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    children: Vec<TreeEntry>,
 }
 
 fn is_markdown(path: &Path) -> bool {
@@ -53,27 +68,66 @@ fn is_markdown(path: &Path) -> bool {
 }
 
 #[tauri::command]
-pub fn list_tree_directory(path: String) -> Result<Vec<TreeEntry>, String> {
-    let path = Path::new(&path);
-    if !path.is_absolute() {
-        return Err("フォルダの絶対パスが必要です。".into());
-    }
-    let mut entries = Vec::new();
-    for entry in fs::read_dir(path).map_err(|error| error.to_string())? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        let kind = entry.file_type().map_err(|error| error.to_string())?;
-        let path = entry.path();
-        if !(kind.is_dir() || kind.is_file() && is_markdown(&path)) {
-            continue;
+pub async fn list_tree_directory(path: String) -> Result<Vec<TreeEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = Path::new(&path);
+        if !path.is_absolute() {
+            return Err("フォルダの絶対パスが必要です。".into());
         }
+        scan_tree(path).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn scan_tree(path: &Path) -> io::Result<Vec<TreeEntry>> {
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        let path = entry.path();
+        let children = if kind.is_dir() && can_descend(&entry) {
+            match scan_tree(&path) {
+                Ok(children) if !children.is_empty() => children,
+                Ok(_) => continue,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
+                    ) =>
+                {
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
+        } else if kind.is_file() && is_markdown(&path) {
+            Vec::new()
+        } else {
+            continue;
+        };
         entries.push(TreeEntry {
             name: entry.file_name().to_string_lossy().into_owned(),
             path: path.to_string_lossy().into_owned(),
             directory: kind.is_dir(),
+            children,
         });
     }
     entries.sort_by_cached_key(|entry| (!entry.directory, entry.name.to_lowercase()));
     Ok(entries)
+}
+
+#[cfg(windows)]
+fn can_descend(entry: &DirEntry) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+    entry
+        .metadata()
+        .is_ok_and(|metadata| metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0)
+}
+
+#[cfg(not(windows))]
+fn can_descend(_: &DirEntry) -> bool {
+    true
 }
 
 #[tauri::command]
@@ -103,4 +157,65 @@ pub fn create_tree_entry(parent: String, name: String, directory: bool) -> Resul
             .map_err(|error| error.to_string())?;
     }
     Ok(path.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+pub async fn delete_tree_entry(path: String, window: tauri::WebviewWindow) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        use tauri::Manager;
+        let owner = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
+        let app = window.app_handle().clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let path = Path::new(&path);
+            if !path.is_absolute()
+                || path.file_name().is_none()
+                || path
+                    .as_os_str()
+                    .to_string_lossy()
+                    .contains(['*', '?', '\0'])
+            {
+                return Err("削除する項目のパスを確認してください。".into());
+            }
+            let state = app.state::<crate::state::AppState>();
+            let _io = state
+                .document_io
+                .lock()
+                .map_err(|error| error.to_string())?;
+            crate::workspace::ensure_tree_entry_closed(&state, path)?;
+            send_to_recycle_bin(path, owner)
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (path, window);
+        Err("ごみ箱への移動は Windows で利用できます。".into())
+    }
+}
+
+#[cfg(windows)]
+fn send_to_recycle_bin(path: &Path, owner: isize) -> Result<bool, String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::{
+        FO_DELETE, FOF_ALLOWUNDO, FOF_WANTNUKEWARNING, SHFILEOPSTRUCTW, SHFileOperationW,
+    };
+    let source: Vec<u16> = path.as_os_str().encode_wide().chain([0, 0]).collect();
+    let mut operation = SHFILEOPSTRUCTW {
+        hwnd: owner as _,
+        wFunc: FO_DELETE,
+        pFrom: source.as_ptr(),
+        fFlags: (FOF_ALLOWUNDO | FOF_WANTNUKEWARNING) as u16,
+        ..Default::default()
+    };
+    let result = unsafe { SHFileOperationW(&mut operation) };
+    let aborted = operation.fAnyOperationsAborted != 0;
+    if aborted {
+        Ok(false)
+    } else if result != 0 {
+        Err(format!("ごみ箱への移動に失敗しました (0x{result:x})。"))
+    } else {
+        Ok(true)
+    }
 }
