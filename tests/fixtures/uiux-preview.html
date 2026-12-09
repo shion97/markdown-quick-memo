@@ -20,7 +20,12 @@ if (params.has('files')) {
     command === 'plugin:dialog|open' && args.options.directory
       ? Promise.resolve(rootFolder)
       : originalInvoke(command, args);
-  backend.listTreeDirectory = async (path) => entries.get(path) ?? [];
+  const scan = (path) => (entries.get(path) ?? []).flatMap(entry => {
+    if (!entry.directory) return [entry];
+    const children = scan(entry.path);
+    return children.length ? [{ ...entry, children }] : [];
+  });
+  backend.listTreeDirectory = async (path) => scan(path);
   backend.createTreeEntry = async (parent, name, directory) => {
     const filename = directory || /\.md$/i.test(name) ? name : name + '.md';
     const path = parent + '\\' + filename;

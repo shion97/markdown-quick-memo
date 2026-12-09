@@ -1,9 +1,24 @@
-import { open } from "@tauri-apps/plugin-dialog";
-import { backend, type TreeEntry } from "./bridge/tauri";
+import { ask, open } from "@tauri-apps/plugin-dialog";
+import { backend, type TreeEntry, type FileTreeSession } from "./bridge/tauri";
 
 const FOLDER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5h7l2 2h9v13H3V7Z"/></svg>';
 const FILE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V4h9l5 5v11H5Zm9-16v5h5M8 13h8m-8 3h8"/></svg>';
 const DISCLOSURE_ICON = '<svg class="file-tree-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>';
+
+interface WorkspaceFolder {
+  path: string;
+  entries: TreeEntry[];
+  pending?: Promise<TreeEntry[]>;
+  error?: string;
+}
+
+function pathKey(path: string): string {
+  return path.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase();
+}
+
+function containsPath(parent: string, path: string): boolean {
+  return path === parent || path.startsWith(parent + "\\");
+}
 
 export class FileTree {
   private readonly tree: HTMLUListElement;
@@ -11,12 +26,18 @@ export class FileTree {
   private readonly input: HTMLInputElement;
   private readonly fields: HTMLFieldSetElement;
   private readonly notice: HTMLElement;
+  private readonly empty: HTMLElement;
+  private readonly place: HTMLElement;
   private readonly chooseButton: HTMLButtonElement;
   private readonly fileButton: HTMLButtonElement;
   private readonly folderButton: HTMLButtonElement;
-  private readonly requests = new WeakMap<HTMLUListElement, Promise<TreeEntry[]>>();
-  private selected: HTMLUListElement | null = null;
+  private readonly menu: HTMLElement;
+  private readonly roots = new Map<string, WorkspaceFolder>();
+  private readonly expanded = new Set<string>();
+  private readonly excluded = new Set<string>();
+  private selection: string | null = null;
   private createButton: HTMLButtonElement | null = null;
+  private menuTarget: { button: HTMLButtonElement; entry: TreeEntry } | null = null;
   private busy = false;
 
   constructor(panel: HTMLElement, private readonly openFile: (path: string) => Promise<void>) {
@@ -25,11 +46,14 @@ export class FileTree {
     this.input = this.form.querySelector("input")!;
     this.fields = this.form.querySelector("fieldset")!;
     this.notice = panel.querySelector("#file-tree-notice")!;
+    this.empty = panel.querySelector(".file-tree-empty")!;
+    this.place = panel.querySelector("#file-tree-place")!;
     this.chooseButton = panel.querySelector("#choose-folder")!;
     this.fileButton = panel.querySelector("#create-tree-file")!;
     this.folderButton = panel.querySelector("#create-tree-folder")!;
+    this.menu = panel.querySelector("#file-tree-menu")!;
 
-    this.chooseButton.addEventListener("click", () => { void this.chooseFolder(); });
+    this.chooseButton.addEventListener("click", () => { void this.chooseFolders(); });
     this.fileButton.addEventListener("click", () => this.startCreation(this.fileButton));
     this.folderButton.addEventListener("click", () => this.startCreation(this.folderButton));
     this.form.querySelector<HTMLButtonElement>("[type='button']")!.addEventListener("click", () => this.cancelCreation(true));
@@ -42,126 +66,240 @@ export class FileTree {
       event.preventDefault();
       void this.createEntry();
     });
+    panel.querySelector(".file-tree-scroll")!.addEventListener("click", (event) => {
+      if (!(event.target as HTMLElement).closest(".file-tree-row")) this.selectFolder(null);
+    });
+    this.menu.querySelector("[data-tree-command='delete']")!.addEventListener("click", () => { void this.removeEntry(true); });
+    this.menu.querySelector("[data-tree-command='exclude']")!.addEventListener("click", () => { void this.removeEntry(false); });
+    this.menu.addEventListener("keydown", (event) => {
+      const items = Array.from(this.menu.querySelectorAll<HTMLButtonElement>("button"));
+      if (event.key === "Escape") {
+        event.preventDefault();
+        this.closeMenu(true);
+      } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        items.find((item) => item !== document.activeElement)?.focus();
+      } else if (event.key === "Tab") this.closeMenu(false);
+    });
+    document.addEventListener("pointerdown", (event) => {
+      if (!this.menu.hidden && !this.menu.contains(event.target as Node)) this.closeMenu(false);
+    });
   }
 
-  private async chooseFolder(): Promise<void> {
+  snapshot(): FileTreeSession | undefined {
+    if (!this.roots.size) return undefined;
+    return { roots: Array.from(this.roots.values(), (root) => root.path), excluded: Array.from(this.excluded) };
+  }
+
+  restore(snapshot: FileTreeSession | undefined): void {
+    if (!snapshot) return;
+    for (const path of snapshot.excluded) this.excluded.add(pathKey(path));
+    for (const path of snapshot.roots) this.addRoot(path);
+    this.render();
+  }
+
+  private addRoot(path: string): void {
+    const key = pathKey(path);
+    const root = this.roots.get(key) ?? { path, entries: [] };
+    this.roots.set(key, root);
+    this.expanded.add(key);
+    void this.refresh(root);
+  }
+
+  private async chooseFolders(): Promise<void> {
     if (this.busy) return;
     this.busy = true;
     try {
-      const path = await open({ directory: true, multiple: false });
-      if (typeof path !== "string") return;
-      const name = path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
-      const root = this.createRow({ name, path, directory: true });
-      const children = root.querySelector("ul")!;
-      this.tree.replaceChildren(root);
-      this.notice.textContent = "";
-      this.busy = false;
-      this.selectFolder(children);
-      this.setExpanded(children, true);
+      const selected = await open({ directory: true, multiple: true });
+      const paths = typeof selected === "string" ? [selected] : selected ?? [];
+      for (const path of paths) {
+        for (const hidden of this.excluded) if (containsPath(pathKey(path), hidden)) this.excluded.delete(hidden);
+        this.addRoot(path);
+      }
+      if (paths.length) {
+        this.busy = false;
+        this.selectFolder(paths.at(-1)!);
+      }
     } catch (error) {
-      this.notice.textContent = "フォルダを開けませんでした。\n" + String(error);
+      this.showNotice("フォルダを開けませんでした。\n" + String(error), true);
     } finally {
       this.busy = false;
     }
   }
 
-  private selectFolder(children: HTMLUListElement): void {
-    if (this.selected === children) return;
-    this.cancelCreation(false);
-    this.selected?.previousElementSibling?.removeAttribute("aria-current");
-    this.selected = children;
-    children.previousElementSibling?.setAttribute("aria-current", "true");
-    this.fileButton.disabled = false;
-    this.folderButton.disabled = false;
+  private selectFolder(path: string | null, redraw = true): void {
+    if (this.selection !== path) {
+      this.cancelCreation(false);
+      this.selection = path;
+    }
+    if (redraw) this.render();
   }
 
-  private setExpanded(children: HTMLUListElement, expanded: boolean): void {
-    children.hidden = !expanded;
-    children.previousElementSibling?.setAttribute("aria-expanded", String(expanded));
-    if (expanded) void this.refresh(children);
+  private async refresh(root: WorkspaceFolder): Promise<void> {
+    const request = backend.listTreeDirectory(root.path);
+    root.pending = request;
+    root.error = undefined;
+    try {
+      const items = await request;
+      if (root.pending === request) root.entries = items;
+    } catch (error) {
+      if (root.pending === request) root.error = String(error);
+    } finally {
+      if (root.pending === request && this.roots.get(pathKey(root.path)) === root) {
+        root.pending = undefined;
+        this.render();
+      }
+    }
   }
 
-  private createRow(entry: TreeEntry): HTMLLIElement {
+  private render(): void {
+    const focusedPath = this.tree.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.treePath : undefined;
+    const rows = Array.from(this.roots.values()).flatMap((root) => {
+      const name = root.path.split(/[\\/]/).filter(Boolean).at(-1) ?? root.path;
+      const children = this.visibleEntries(root.entries);
+      if (!children.length && !root.error) return [];
+      const row = this.createRow({ name, path: root.path, directory: true, children }, root);
+      if (root.error) row.title = root.error;
+      return [row];
+    });
+    this.tree.replaceChildren(...rows);
+    const buttons = Array.from(this.tree.querySelectorAll<HTMLButtonElement>("button"));
+    if (this.selection && !buttons.some((button) => button.getAttribute("aria-current") === "true") &&
+        !Array.from(this.roots.values()).some((root) => root.pending)) this.selectFolder(null, false);
+    this.empty.hidden = rows.length > 0;
+    this.empty.textContent = this.roots.size
+      ? Array.from(this.roots.values()).some((root) => root.pending)
+        ? "読み込み中…"
+        : "表示できる Markdown ファイルがありません。"
+      : "フォルダを開くと Markdown ファイルを表示します。";
+    if (focusedPath) {
+      buttons.find(
+        (button) => button.dataset.treePath === focusedPath && !button.closest("[hidden]"),
+      )?.focus({ preventScroll: true });
+    }
+  }
+
+  private visibleEntries(entries: TreeEntry[]): TreeEntry[] {
+    return entries.flatMap((entry) => {
+      if (this.excluded.has(pathKey(entry.path))) return [];
+      if (!entry.directory) return [entry];
+      const children = this.visibleEntries(entry.children ?? []);
+      return children.length ? [{ ...entry, children }] : [];
+    });
+  }
+
+  private createRow(entry: TreeEntry, root?: WorkspaceFolder): HTMLLIElement {
     const item = document.createElement("li");
     const button = document.createElement("button");
     const name = document.createElement("span");
-    item.dataset.key = Number(entry.directory) + entry.path;
+    const key = pathKey(entry.path);
     button.type = "button";
-    button.className = "file-tree-row";
+    button.className = entry.directory ? "file-tree-row" : "file-tree-row file-tree-file";
     button.title = entry.path;
+    button.dataset.treePath = key;
     button.innerHTML = entry.directory ? DISCLOSURE_ICON + FOLDER_ICON : FILE_ICON;
     name.textContent = entry.name;
     button.append(name);
     item.append(button);
+    button.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      if (!this.busy) this.openMenu(button, entry, event.clientX, event.clientY);
+    });
+    button.addEventListener("keydown", (event) => {
+      if (this.busy || (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10"))) return;
+      event.preventDefault();
+      const rect = button.getBoundingClientRect();
+      this.openMenu(button, entry, rect.left, rect.bottom);
+    });
 
     if (entry.directory) {
       const children = document.createElement("ul");
-      children.dataset.directory = entry.path;
-      children.hidden = true;
+      const isExpanded = this.expanded.has(key);
+      children.hidden = !isExpanded;
+      children.append(...(entry.children ?? []).map((child) => this.createRow(child)));
       item.append(children);
-      button.setAttribute("aria-expanded", "false");
+      button.setAttribute("aria-expanded", String(isExpanded));
+      if (this.selection && pathKey(this.selection) === key) button.setAttribute("aria-current", "true");
       button.addEventListener("click", () => {
         if (this.busy) return;
-        const expanding = children.hasAttribute("hidden");
-        this.setExpanded(children, expanding);
-        if (expanding) this.selectFolder(children);
-        else if (children.contains(this.selected) || children === this.selected) {
-          this.selectFolder(item.parentElement?.closest<HTMLUListElement>("ul[data-directory]") ?? children);
-        }
+        if (isExpanded) this.expanded.delete(key);
+        else this.expanded.add(key);
+        this.selectFolder(entry.path);
+        if (!isExpanded && root) void this.refresh(root);
       });
     } else {
-      button.classList.add("file-tree-file");
       button.addEventListener("click", () => {
         if (this.busy) return;
-        const parent = item.closest<HTMLUListElement>("ul[data-directory]");
-        if (parent) this.selectFolder(parent);
+        const parent = entry.path.replace(/[\\/][^\\/]+$/, "");
+        this.selectFolder(parent.endsWith(":") ? parent + "\\" : parent);
         void this.openFile(entry.path);
       });
     }
     return item;
   }
 
-  private async refresh(children: HTMLUListElement): Promise<void> {
-    const path = children.dataset.directory!;
-    const request = backend.listTreeDirectory(path);
-    this.requests.set(children, request);
-    if (!children.childNodes.length) this.showTreeStatus(children, "読み込み中…");
-    try {
-      const entries = await request;
-      if (!children.isConnected || this.requests.get(children) !== request) return;
-      const existing = new Map(Array.from(children.children).map((item) => [(item as HTMLElement).dataset.key, item]));
-      const rows = entries.map((entry) => existing.get(Number(entry.directory) + entry.path) ?? this.createRow(entry));
-      children.replaceChildren(...rows);
-      if (!rows.length) this.showTreeStatus(children, "このフォルダは空です。");
-    } catch (error) {
-      if (children.isConnected && this.requests.get(children) === request) {
-        this.showTreeStatus(children, "フォルダを読み込めませんでした。");
-        (children.firstElementChild as HTMLElement).title = String(error);
-      }
-    }
-    if (this.selected && !this.selected.isConnected && children.isConnected) this.selectFolder(children);
+  private openMenu(button: HTMLButtonElement, entry: TreeEntry, x: number, y: number): void {
+    this.menuTarget?.button.classList.remove("tree-context-active");
+    this.menuTarget = { button, entry };
+    button.classList.add("tree-context-active");
+    this.menu.hidden = false;
+    this.menu.style.left = Math.max(0, Math.min(x, window.innerWidth - this.menu.offsetWidth)) + "px";
+    this.menu.style.top = Math.max(0, Math.min(y, window.innerHeight - this.menu.offsetHeight)) + "px";
+    this.menu.querySelector("button")!.focus();
   }
 
-  private showTreeStatus(children: HTMLUListElement, message: string): void {
-    const item = document.createElement("li");
-    item.className = "file-tree-status";
-    item.textContent = message;
-    children.replaceChildren(item);
+  private closeMenu(restoreFocus: boolean): void {
+    if (restoreFocus) this.menuTarget?.button.focus();
+    this.menuTarget?.button.classList.remove("tree-context-active");
+    this.menu.hidden = true;
+    this.menuTarget = null;
+  }
+
+  private async removeEntry(disk: boolean): Promise<void> {
+    const entry = this.menuTarget?.entry;
+    this.closeMenu(true);
+    if (!entry || this.busy) return;
+    const key = pathKey(entry.path);
+    if (disk) {
+      this.busy = true;
+      try {
+        const target = entry.directory ? "フォルダ「" + entry.name + "」とその内容" : "「" + entry.name + "」";
+        const accepted = await ask(target + "をごみ箱に移しますか？", {
+          title: "削除", kind: "warning", okLabel: "削除", cancelLabel: "キャンセル",
+        });
+        if (!accepted || !await backend.deleteTreeEntry(entry.path)) return;
+      } catch (error) {
+        this.showNotice("削除できませんでした。\n" + String(error), true);
+        return;
+      } finally {
+        this.busy = false;
+      }
+    }
+    if (this.selection && containsPath(key, pathKey(this.selection))) this.selectFolder(null, false);
+    if (disk) {
+      for (const root of this.roots.keys()) if (containsPath(key, root)) this.roots.delete(root);
+      this.refreshForFile(entry.path);
+    } else {
+      this.roots.delete(key);
+      this.excluded.add(key);
+    }
+    this.render();
   }
 
   refreshForFile(path: string): void {
-    const parent = path.replaceAll("/", "\\").replace(/\\[^\\]+$/, "").toLowerCase();
-    const list = Array.from(this.tree.querySelectorAll<HTMLUListElement>("ul[data-directory]")).find(
-      (children) => children.dataset.directory?.replaceAll("/", "\\").replace(/\\$/, "").toLowerCase() === parent,
-    );
-    if (list && !list.closest("[hidden]")) void this.refresh(list);
+    const key = pathKey(path);
+    for (const [rootKey, root] of this.roots) if (containsPath(rootKey, key)) void this.refresh(root);
   }
 
   private startCreation(button: HTMLButtonElement): void {
-    if (this.busy || !this.selected) return;
+    if (this.busy) return;
     this.createButton = button;
     this.form.hidden = false;
     this.notice.textContent = "";
+    this.place.textContent = this.selection
+      ? this.selection.split(/[\\/]/).filter(Boolean).at(-1) ?? this.selection
+      : "作成時に場所を選択";
+    this.place.title = this.selection ?? this.place.textContent;
     const label = button === this.folderButton ? "フォルダ名" : "ファイル名";
     this.input.setAttribute("aria-label", label);
     this.input.placeholder = label;
@@ -178,16 +316,21 @@ export class FileTree {
   }
 
   private async createEntry(): Promise<void> {
-    if (this.busy || !this.selected || !this.createButton) return;
+    if (this.busy || !this.createButton) return;
     const directory = this.createButton === this.folderButton;
-    const children = this.selected;
+    const name = this.input.value;
     this.busy = true;
     this.fields.disabled = true;
     let path: string;
     try {
-      path = await backend.createTreeEntry(children.dataset.directory!, this.input.value, directory);
+      const parent = this.selection ?? await open({ directory: true, multiple: false, title: "作成先フォルダを選択" });
+      if (typeof parent !== "string") return;
+      path = await backend.createTreeEntry(parent, name, directory);
+      this.excluded.delete(pathKey(path));
+      if (Array.from(this.roots.keys()).some((root) => containsPath(root, pathKey(parent)))) this.refreshForFile(path);
+      else this.addRoot(directory ? path : parent);
     } catch (error) {
-      this.notice.textContent = (directory ? "フォルダ" : "ファイル") + "を作成できませんでした。\n" + String(error);
+      this.showNotice((directory ? "フォルダ" : "ファイル") + "を作成できませんでした。\n" + String(error), true);
       return;
     } finally {
       this.busy = false;
@@ -195,7 +338,12 @@ export class FileTree {
       this.input.focus();
     }
     this.cancelCreation(directory);
-    this.setExpanded(children, true);
-    if (!directory) await this.openFile(path);
+    if (directory) this.showNotice("フォルダを作成しました。Markdown ファイルを追加すると表示されます。");
+    else await this.openFile(path);
+  }
+
+  private showNotice(message: string, error = false): void {
+    this.notice.classList.toggle("is-error", error);
+    this.notice.textContent = message;
   }
 }

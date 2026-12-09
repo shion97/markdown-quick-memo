@@ -13,6 +13,14 @@ const SESSION_VERSION: u32 = 1;
 pub struct SessionTab {
     pub path: String,
     pub preview: bool,
+    #[serde(default)]
+    pub workspace: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileTreeSession {
+    pub roots: Vec<String>,
+    pub excluded: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -20,6 +28,8 @@ pub struct SessionTab {
 pub struct WindowSession {
     pub tabs: Vec<SessionTab>,
     pub active_tab: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_tree: Option<FileTreeSession>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -42,14 +52,16 @@ impl PersistedSession {
             let Some(snapshot) = snapshots.get(label) else {
                 continue;
             };
-            if snapshot.tabs.is_empty() {
+            if snapshot.tabs.is_empty() && snapshot.file_tree.is_none() {
                 continue;
             }
             if label == active_label {
                 active_window = windows.len();
             }
             let mut snapshot = snapshot.clone();
-            snapshot.active_tab = snapshot.active_tab.min(snapshot.tabs.len() - 1);
+            snapshot.active_tab = snapshot
+                .active_tab
+                .min(snapshot.tabs.len().saturating_sub(1));
             windows.push(snapshot);
         }
         Self {
@@ -144,8 +156,10 @@ mod tests {
             tabs: vec![SessionTab {
                 path: path.into(),
                 preview: false,
+                workspace: false,
             }],
             active_tab,
+            file_tree: None,
         }
     }
 
@@ -198,6 +212,7 @@ mod tests {
                 WindowSession {
                     tabs: vec![],
                     active_tab: 0,
+                    file_tree: None,
                 },
             ),
             ("memo-1".into(), window("C:\\one.md", 4)),
@@ -213,5 +228,30 @@ mod tests {
         assert_eq!(assigned["main"].tabs[0].path, "C:\\one.md");
         assert_eq!(assigned["restored-1"].tabs[0].path, "C:\\two.md");
         assert_eq!(active, "restored-1");
+    }
+
+    #[test]
+    fn exit_preserves_workspace_roots_and_exclusions_without_open_documents() {
+        let window_label = "main".to_string();
+        let tree = FileTreeSession {
+            roots: vec!["C:\\one".into(), "C:\\two".into()],
+            excluded: vec!["C:\\one\\excluded.md".into()],
+        };
+        let snapshots = HashMap::from([(
+            window_label.clone(),
+            WindowSession {
+                tabs: vec![],
+                active_tab: 0,
+                file_tree: Some(tree.clone()),
+            },
+        )]);
+        let session = PersistedSession::from_exit(
+            std::slice::from_ref(&window_label),
+            &snapshots,
+            &window_label,
+        );
+        let encoded = serde_json::to_string(&session).unwrap();
+        let decoded: PersistedSession = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.assigned_windows().0["main"].file_tree, Some(tree));
     }
 }

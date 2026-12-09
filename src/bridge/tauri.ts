@@ -10,6 +10,17 @@ export interface TreeEntry {
   name: string;
   path: string;
   directory: boolean;
+  children?: TreeEntry[];
+}
+
+export interface FileTreeSession {
+  roots: string[];
+  excluded: string[];
+}
+
+export interface ExistingDocument {
+  documentId: string;
+  windowLabel: string;
 }
 
 export interface HotkeyStatus {
@@ -30,11 +41,13 @@ export interface BootstrapPayload {
 export interface SessionTab {
   path: string;
   preview: boolean;
+  workspace?: boolean;
 }
 
 export interface WindowSession {
   tabs: SessionTab[];
   activeTab: number;
+  fileTree?: FileTreeSession;
 }
 
 export interface SaveResult {
@@ -74,7 +87,7 @@ export const backend = {
   registerDocument: (documentId: string): Promise<void> => invoke("register_document", { documentId }),
   clearDocument: (documentId: string): Promise<void> => invoke("clear_document", { documentId }),
   releaseDocument: (documentId: string): Promise<void> => invoke("release_document", { documentId }),
-  focusExisting: (path: string): Promise<boolean> => invoke("focus_existing", { path }),
+  focusExisting: (path: string): Promise<ExistingDocument | null> => invoke("focus_existing", { path }),
   exitResponse: (accepted: boolean, sessionSnapshot: WindowSession | null = null): Promise<void> =>
     invoke("exit_response", { accepted, sessionSnapshot }),
   dragTab: (): Promise<TabDragResult> => invoke("drag_tab"),
@@ -93,6 +106,8 @@ export const backend = {
     invoke("list_tree_directory", { path }),
   createTreeEntry: (parent: string, name: string, directory: boolean): Promise<string> =>
     invoke("create_tree_entry", { parent, name, directory }),
+  deleteTreeEntry: (path: string): Promise<boolean> =>
+    invoke("delete_tree_entry", { path }),
   saveDocument: (
     content: string,
     revision: number,
