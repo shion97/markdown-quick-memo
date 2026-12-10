@@ -34,6 +34,7 @@ const manual = {
   "sub=": "\\subseteq", "sup=": "\\supseteq", eset: "\\emptyset", set: "\\{ $0 \\}$1",
   LL: "\\mathcal{L}", HH: "\\mathcal{H}", CC: "\\mathbb{C}", RR: "\\mathbb{R}",
   ZZ: "\\mathbb{Z}", NN: "\\mathbb{N}", QQ: "\\mathbb{Q}",
+  rm: "\\mathrm{$0}$1", bf: "\\mathbf{$0}$1", cal: "\\mathcal{$0}$1",
   hat: "\\hat{$0}$1", bar: "\\bar{$0}$1", dot: "\\dot{$0}$1", ddot: "\\ddot{$0}$1",
   tilde: "\\tilde{$0}$1", und: "\\underline{$0}$1", vec: "\\vec{$0}$1",
   par: "\\frac{\\partial $0{y}}{\\partial $1{x}} $2",
@@ -53,7 +54,7 @@ const manual = {
 };
 
 const automatic = {
-  text: "\\text{$0}$1", '"': "\\text{$0}$1", bf: "\\mathbf{$0}$1", rm: "\\mathrm{$0}$1",
+  text: "\\text{$0}$1", '"': "\\text{$0}$1",
   kbt: "k_{B}T", msun: "M_{\\odot}", pu: "\\pu{$0}$1", cee: "\\ce{$0}$1",
   he4: "{}^{4}_{2}He ", he3: "{}^{3}_{2}He ", iso: "{}^{$0{4}}_{$1{2}}$2{He}$3",
   tayl: "$0{f}($1{x} + $2{h}) = $0{f}($1{x}) + $0{f}'($1{x})$2{h} + $0{f}''($1{x}) \\frac{$2{h}^{2}}{2!} + \\dots$3",

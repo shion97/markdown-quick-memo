@@ -39,24 +39,48 @@ afterEach(() => {
 });
 
 describe("数式入力支援", () => {
-  it("mkで空の数式を作り、略語をTabで展開して入力欄を移動する", () => {
-    const view = open("式 m");
+  it("文中のmkをTabで展開し、数式スニペットの入力欄を移動する", () => {
+    const view = open("式mを示す", 2);
     type(view, "k");
-    expect(view.state.doc.toString()).toBe("式 $ $");
-    expect(view.state.selection.main.from).toBe(3);
+    expect(view.state.doc.toString()).toBe("式mkを示す");
+    expect(press(view, "Tab")).toBe(true);
+    expect(view.state.doc.toString()).toBe("式$ $を示す");
+    expect(view.state.selection.main.from).toBe(2);
     type(view, "/");
     type(view, "/");
     expect(press(view, "Tab")).toBe(true);
-    expect(view.state.doc.toString()).toBe("式 $\\frac{}{}$");
+    expect(view.state.doc.toString()).toBe("式$\\frac{}{}$を示す");
     type(view, "a");
     press(view, "Tab");
     type(view, "b");
     press(view, "Tab");
-    expect(view.state.doc.toString()).toBe("式 $\\frac{a}{b}$");
-    expect(view.state.selection.main.head).toBe(view.state.doc.length - 1);
+    expect(view.state.doc.toString()).toBe("式$\\frac{a}{b}$を示す");
+    expect(view.state.selection.main.head).toBe(13);
     press(view, "Tab", true);
-    expect(view.state.selection.main.head).toBe(view.state.doc.length);
+    expect(view.state.selection.main.head).toBe(14);
   });
+
+  it.each(["wordmk", "`mk`", "[例](https://example.test/mk)"])("識別子・コード・URLの%sをインライン数式にしない", source => {
+    const view = open(source, source.indexOf("mk") + 2);
+    press(view, "Tab");
+    expect(view.state.doc.toString()).toContain("mk");
+    expect(view.state.doc.toString()).not.toContain("$");
+  });
+
+  it.each([["rm", "mathrm"], ["bf", "mathbf"], ["cal", "mathcal"]])(
+    "数式内の%sはTabで%sへ展開し、波括弧内に入力できる", (trigger, command) => {
+      const prefix = trigger.slice(0, -1);
+      const view = open(`$${prefix}$`, prefix.length + 1);
+      type(view, trigger.slice(-1));
+      expect(view.state.doc.toString()).toBe(`$${trigger}$`);
+      expect(press(view, "Tab")).toBe(true);
+      expect(view.state.doc.toString()).toBe(`$\\${command}{}$`);
+      type(view, "A");
+      expect(view.state.doc.toString()).toBe(`$\\${command}{A}$`);
+      expect(press(view, "Tab")).toBe(true);
+      expect(view.state.selection.main.head).toBe(view.state.doc.length - 1);
+    },
+  );
 
   it.each([
     ["$@a$", 3, "$\\alpha$"],

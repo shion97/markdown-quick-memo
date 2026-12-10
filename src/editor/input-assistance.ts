@@ -16,7 +16,6 @@ import {
   Prec,
 } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
-import { findTable, tableRowRanges } from "./tables";
 import { parseQuotePrefix } from "./quote-prefix";
 
 interface Continuation {
@@ -319,65 +318,6 @@ function handleTab(view: EditorView, remove: boolean): boolean {
   return true;
 }
 
-function insideTable(view: EditorView, position: number): boolean {
-  return findTable(view.state, position) !== null;
-}
-
-function moveAcrossTableCellBoundary(
-  view: EditorView,
-  direction: "backward" | "forward",
-): boolean {
-  const selection = view.state.selection.main;
-  const line = view.state.doc.lineAt(selection.head);
-  if (
-    view.state.selection.ranges.length !== 1 ||
-    !selection.empty ||
-    !insideTable(view, line.from)
-  ) {
-    return false;
-  }
-  const cells = tableRowRanges(line).cells;
-  const cellIndex = cells.findIndex(
-    (cell) => selection.head >= cell.from && selection.head <= cell.to,
-  );
-  const currentCell = cellIndex >= 0 ? cells[cellIndex] : undefined;
-  const target = currentCell
-    ? direction === "forward" && selection.head === currentCell.to
-      ? cells[cellIndex + 1]?.from
-      : direction === "backward" && selection.head === currentCell.from
-        ? cells[cellIndex - 1]?.to
-        : undefined
-    : direction === "forward" && selection.head < (cells[0]?.from ?? 0)
-      ? cells[0]?.from
-      : direction === "backward" &&
-          selection.head > (cells[cells.length - 1]?.to ?? line.to)
-        ? cells[cells.length - 1]?.to
-        : undefined;
-  if (target === undefined) {
-    return false;
-  }
-  view.dispatch({
-    selection: { anchor: target },
-    scrollIntoView: true,
-    userEvent: "select",
-  });
-  return true;
-}
-
-function moveCursorBackward(view: EditorView): boolean {
-  return (
-    moveAcrossTableCellBoundary(view, "backward") ||
-    cursorCharBackwardLogical(view)
-  );
-}
-
-function moveCursorForward(view: EditorView): boolean {
-  return (
-    moveAcrossTableCellBoundary(view, "forward") ||
-    cursorCharForwardLogical(view)
-  );
-}
-
 export function createPairInputHandler(): (
   view: EditorView,
   from: number,
@@ -471,8 +411,8 @@ export function markdownInputAssistance(): Extension {
         { key: "Shift-Enter", run: insertPlainLineBreak },
         { key: "Tab", run: (view) => handleTab(view, false) },
         { key: "Shift-Tab", run: (view) => handleTab(view, true) },
-        { key: "ArrowLeft", run: moveCursorBackward },
-        { key: "ArrowRight", run: moveCursorForward },
+        { key: "ArrowLeft", run: cursorCharBackwardLogical },
+        { key: "ArrowRight", run: cursorCharForwardLogical },
         { key: "ArrowUp", run: cursorLineUp },
         { key: "ArrowDown", run: cursorLineDown },
         { key: "Shift-ArrowLeft", run: selectCharBackwardLogical },

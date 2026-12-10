@@ -582,6 +582,16 @@ button.primary:active {
   vertical-align: middle;
 }
 
+.cm-editor .cm-tooltip.mqm-math-preview {
+  max-width: min(90vw, 42rem);
+  padding: 0.3em 0.6em;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  text-indent: 0;
+}
+
 .mqm-math-display {
   display: block;
   max-width: 100%;

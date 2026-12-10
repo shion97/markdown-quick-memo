@@ -298,6 +298,10 @@ function mathTab(view: EditorView, backward: boolean): boolean {
     const line = view.state.doc.lineAt(from);
     const start = math ? Math.max(line.from, math.from + math.openDelimiter.length) : line.from;
     const before = view.state.sliceDoc(start, from);
+    if (!math && /(?<![\p{Script=Latin}\p{N}_\\])mk$/u.test(before) &&
+        !/^[\p{Script=Latin}\p{N}_]/u.test(view.state.sliceDoc(to, line.to))) {
+      return expand(view, from - 2, to, "$$0{ }$");
+    }
     if (math && !insideLiteralArgument(math, from)) {
       const snippet = matchSnippet(before, math.display, false);
       if (snippet) {
@@ -325,14 +329,10 @@ function mathInput(view: EditorView, from: number, to: number, text: string): bo
   if (from !== to && !visualSnippets[text]) return false;
   const line = view.state.doc.lineAt(from);
   const before = view.state.sliceDoc(line.from, from);
-  const inline = from === to && text === "k" && /(?<![\p{L}\p{N}_\\])m$/u.test(before);
   const closing = text === ")" || text === "]" || text === "}";
-  if (from === to && !inline && !closing && !matchSnippet(before + text, false, true)) return false;
+  if (from === to && !closing && !matchSnippet(before + text, false, true)) return false;
   const { math, protectedPosition } = mathContext(view.state, from, to);
-  if (protectedPosition) return false;
-  if (!math) {
-    return inline && expand(view, from - 1, to, "$$0{ }$");
-  }
+  if (protectedPosition || !math) return false;
   if (insideLiteralArgument(math, from)) return false;
   if (from !== to) return expand(view, from, to, visualSnippets[text]!, math);
 

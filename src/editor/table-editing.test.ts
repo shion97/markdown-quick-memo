@@ -45,14 +45,34 @@ describe("表の編集", () => {
     expect(view.dom.querySelectorAll(".mqm-list-line")).toHaveLength(1);
   });
 
-  it.each(["Enter", "ArrowDown"])("最下行の%sは空行のない末尾から抜け、Undoで戻せる", key => {
+  it("最下行の下矢印は空行のない末尾から抜け、Undoで戻せる", () => {
     const view = create(source, source.indexOf("別名"));
-    expect(press(view, key)).toBe(true);
+    expect(press(view, "ArrowDown")).toBe(true);
     expect(view.state.doc.toString()).toBe(source + "\n\n");
     expect(view.state.selection.main.head).toBe(view.state.doc.length);
     expect(findTable(view.state, view.state.selection.main.head)).toBeNull();
     undo(view);
     expect(view.state.doc.toString()).toBe(source);
+  });
+
+  it("最下行のEnterは同じ列に入れる新しい行を挿入し、Undoで戻せる", () => {
+    const view = create(source + "\n\n後文", source.indexOf("10") + 1);
+    expect(press(view, "Enter")).toBe(true);
+    const table = findTable(view.state, 0)!;
+    expect(view.state.doc.toString()).toBe(source + "\n|  |  |\n\n後文");
+    expect(view.state.selection.main.head).toBe(table.rows[3]!.cells[1]!.from);
+    expect(undo(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe(source + "\n\n後文");
+  });
+
+  it("表直前の空行を選んで入力しても表との間に空行が残る", () => {
+    const view = create("前文\n\n" + source, "前文\n".length);
+    const position = view.state.selection.main.head;
+    view.dispatch({ changes: { from: position, insert: "追記" }, selection: { anchor: position + 2 }, userEvent: "input.type" });
+    expect(view.state.doc.toString()).toBe("前文\n追記\n\n" + source);
+    expect(view.state.selection.main.head).toBe(position + 2);
+    expect(undo(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe("前文\n\n" + source);
   });
 
   it.each(["\n\n本文", "\n本文", "\n\n| 次 |\n| --- |"])("最下行から抜けても後続の本文を保持する: %s", suffix => {
@@ -68,6 +88,30 @@ describe("表の編集", () => {
     expect(view.state.selection.main.head).toBe(source.indexOf("2"));
     expect(view.state.doc.toString()).toBe(source);
   });
+
+  it.each([
+    ["ArrowRight", "値", 1, "名前", 0],
+    ["ArrowLeft", "別名", 0, "名前", 2],
+    ["ArrowUp", "2", 0, "値", 0],
+    ["ArrowRight", "項目", 2, "値", 0],
+    ["ArrowLeft", "値", 0, "項目", 2],
+  ] as const)("%sで%sからセル境界を1回で越える", (key, start, offset, target, targetOffset) => {
+    const view = create(source, source.indexOf(start) + offset);
+    expect(press(view, key)).toBe(true);
+    expect(view.state.selection.main.head).toBe(source.indexOf(target) + targetOffset);
+    expect(view.state.selection.main.assoc).toBe(targetOffset === 0 ? 1 : -1);
+    expect(view.state.doc.toString()).toBe(source);
+  });
+
+  it.each([["ArrowLeft", "項目", 0], ["ArrowUp", "値", 0], ["ArrowRight", "10", 2]] as const)(
+    "%sで表の端から表外へ1回で移動する", (key, start, offset) => {
+      const text = "\n" + source + "\n";
+      const view = create(text, text.indexOf(start) + offset);
+      expect(press(view, key)).toBe(true);
+      expect(view.state.selection.main.head).toBe(key === "ArrowRight" ? text.length : 0);
+      expect(view.state.doc.toString()).toBe(text);
+    },
+  );
 
   it.each(["項目", "名前", "別名"])("%sの先頭でBackspaceしても構造を削除しない", text => {
     const view = create(source, source.indexOf(text));
@@ -93,6 +137,27 @@ describe("表の編集", () => {
     expect(findTable(view.state, 0)?.rows.map(row => row.cells.map(cell => cell.text))).toEqual([["", ""], ["", ""], ["", "10"]]);
     undo(view);
     expect(view.state.doc.toString()).toBe(source);
+  });
+
+  it("前文から表全体を含む文字選択のBackspaceは表ごと削除する", () => {
+    const prefix = "前文\n\n選択\n\n";
+    const text = prefix + source + "\n\n後文";
+    const view = create(text, text.indexOf("項目"));
+    view.dispatch({ selection: { anchor: prefix.indexOf("選択"), head: prefix.length + source.length } });
+    expect(press(view, "Backspace")).toBe(true);
+    expect(view.state.doc.toString()).toBe("前文\n\n\n\n後文");
+    expect(undo(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe(text);
+  });
+
+  it("表の最初の文字から後文まで選択したときも不可視のパイプを残さない", () => {
+    const text = "前文\n\n" + source + "\n\n後文";
+    const view = create(text, text.indexOf("項目"));
+    view.dispatch({ selection: { anchor: text.indexOf("項目"), head: text.length } });
+    press(view, "Backspace");
+    expect(view.state.doc.toString()).toBe("前文\n\n");
+    expect(undo(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe(text);
   });
 
   it("セル末尾のDeleteと空セルのBackspaceは区切りを保持する", () => {
@@ -168,6 +233,27 @@ describe("表の編集", () => {
     expect(view.state.selection.main.head).toBe(view.state.doc.length);
   });
 
+  it.each([["Backspace", "b", 0], ["Delete", "a", 1]] as const)(
+    "%sでセル内改行を1つ消し、Undoで改行に戻す", (key, cursor, offset) => {
+      const text = "| a<br />b | c |\n| --- | --- |";
+      const view = create(text, text.indexOf(cursor, cursor === "b" ? text.indexOf(">") : 0) + offset);
+      expect(press(view, key)).toBe(true);
+      expect(view.state.doc.toString()).toBe("| ab | c |\n| --- | --- |");
+      expect(undo(view)).toBe(true);
+      expect(view.dom.querySelectorAll(".mqm-table-cell br")).toHaveLength(1);
+      expect(view.contentDOM.textContent).not.toContain("<br");
+    },
+  );
+
+  it("左右キーでセル内改行を一度で越える", () => {
+    const text = "| a<br>b | c |\n| --- | --- |";
+    const view = create(text, text.indexOf("<"));
+    press(view, "ArrowRight");
+    expect(view.state.selection.main.head).toBe(text.indexOf(">") + 1);
+    press(view, "ArrowLeft");
+    expect(view.state.selection.main.head).toBe(text.indexOf("<"));
+  });
+
   it("列移動は整列も移動し、行並べ替えは見出しを固定した自然順にする", () => {
     const view = create();
     runTableAction(view, "align-right", { row: 0, column: 1 });
@@ -189,12 +275,12 @@ describe("表の編集", () => {
     expect(table.rows[1]?.cells[3]?.text).toBe("z");
   });
 
-  it("矩形選択をTSVコピーし、内容だけ消してUndoで復元する", () => {
+  it("表全体の矩形選択をTSVコピーし、Backspaceで表ごと削除してUndoで復元する", () => {
     const view = create("| a | b |\n| --- | --- |\n| x<br>y | **z** |", 2);
     selectTableCells(view, { row: 0, column: 0 }, { row: 1, column: 1 });
     expect(selectedTableText(view.state)).toBe('a\tb\n"x\ny"\t**z**');
     press(view, "Backspace");
-    expect(findTable(view.state, 0)?.rows.flatMap(row => row.cells.map(cell => cell.text))).toEqual(["", "", "", ""]);
+    expect(view.state.doc.toString()).toBe("");
     undo(view);
     expect(view.state.doc.toString()).toContain("**z**");
   });
