@@ -96,6 +96,26 @@ describe("markdownDecorations", () => {
     expect(parent.querySelector(".katex")).not.toBeNull();
   });
 
+  it("編集中のインライン数式は本文をずらさず、上のツールチップを入力とともに更新する", () => {
+    const source = "式 $x+1$ を示す";
+    const position = source.indexOf("x") + 1;
+    const parent = renderDocument(source, position);
+    const view = views.at(-1)!;
+    expect(view.contentDOM.querySelector(".katex")).toBeNull();
+    expect(view.contentDOM.textContent).toBe(source);
+    const preview = () => parent.querySelector(".mqm-math-preview .katex-html");
+    expect(preview()?.textContent).toContain("x▶");
+    view.dispatch({ changes: { from: position, insert: "y" }, selection: { anchor: position + 1 } });
+    expect(preview()?.textContent).toContain("xy▶");
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    expect(preview()).toBeNull();
+    const rendered = view.contentDOM.querySelector(".mqm-math-inline")!;
+    expect(rendered.querySelector(".katex")).not.toBeNull();
+    rendered.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    expect(view.state.selection.main.head).toBe(source.indexOf("x"));
+    expect(preview()?.textContent).toContain("▶xy");
+  });
+
   it("表示できない丸括弧数式の区切りを代替表示でも保持する", () => {
     const source = "\\(u&=v\\)";
     const parent = renderDocument(source);
@@ -236,7 +256,7 @@ describe("markdownDecorations", () => {
     const decorated = renderDocument(source);
     expect(decorated.querySelector(".mqm-list-marker")).not.toBeNull();
 
-    const inlineMath = editing.querySelector<HTMLElement>(".mqm-math-inline")!;
+    const inlineMath = editing.querySelector<HTMLElement>(".mqm-math-preview")!;
     expect(inlineMath.querySelector(".katex")).not.toBeNull();
     expect(window.getComputedStyle(inlineMath).textIndent).toBe("0px");
     expect(sourceMarker.textContent).toBe("- ");

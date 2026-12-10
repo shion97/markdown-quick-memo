@@ -4,6 +4,8 @@ import {
   Decoration,
   type DecorationSet,
   EditorView,
+  showTooltip,
+  type Tooltip,
   WidgetType,
 } from "@codemirror/view";
 import {
@@ -12,9 +14,10 @@ import {
   type MathRange,
   type ProtectedRange,
 } from "./math";
+import { mathBracketPairs } from "./math-brackets";
 import { parseQuotePrefix } from "./quote-prefix";
 import { markdownLink } from "./links";
-import { tableBreakRanges, tableFromLine, tableRowRanges, type TableAlignment } from "./tables";
+import { findTable, tableBreakRanges, tableFromLine, tableRowRanges, type TableAlignment } from "./tables";
 import { tableCellSelected, tableInteraction, tableInteractionEffect } from "./table-editing";
 
 class MathWidget extends WidgetType {
@@ -49,7 +52,8 @@ class MathWidget extends WidgetType {
     }
     element.addEventListener("mousedown", (event) => {
       event.preventDefault();
-      view.dispatch({ selection: { anchor: this.sourcePosition } });
+      const offset = this.display ? 0 : this.openDelimiter.length;
+      view.dispatch({ selection: { anchor: this.sourcePosition + offset } });
       view.focus();
     });
     return element;
@@ -196,6 +200,26 @@ class EmptyTableCellWidget extends WidgetType {
       }
     });
     return cell;
+  }
+
+  coordsAt(dom: HTMLElement) {
+    const view = EditorView.findFromDOM(dom);
+    const interaction = view?.state.field(tableInteraction, false);
+    let cell = dom;
+    // Missing cells in a short row can share one source position.
+    if (view && interaction?.tableFrom === this.tableFrom && interaction.head.row === this.row &&
+        view.state.selection.main.head === this.sourcePosition && interaction.head.column !== this.column) {
+      const target = dom.parentElement?.querySelector<HTMLElement>(`.mqm-table-empty-cell[data-table-cell="${this.row}:${interaction.head.column}"]`);
+      if (target && view.posAtDOM(target) === this.sourcePosition) cell = target;
+    }
+    const rect = cell.getBoundingClientRect();
+    const style = window.getComputedStyle(cell);
+    const left = rect.left + (parseFloat(style.paddingLeft) || 0);
+    const right = rect.right - (parseFloat(style.paddingRight) || 0);
+    const x = style.textAlign === "right" ? right : style.textAlign === "center" ? (left + right) / 2 : left;
+    const height = parseFloat(style.fontSize) || rect.height;
+    const top = rect.top + (rect.height - height) / 2;
+    return { left: x, right: x, top, bottom: top + height };
   }
 
   ignoreEvent(): boolean {
@@ -548,6 +572,8 @@ function inlineMarkerDecorations(
     to: segment.to,
     enter: (node) => {
       if (/^(?:ATXHeading[1-6]|SetextHeading[12])$/.test(node.name)) {
+        // 表直下のハイフンがSetext見出しと解釈されても、セルの装飾を分断しない。
+        if (node.name.startsWith("SetextHeading") && findTable(state, node.from)) return false;
         const marker = node.node.getChild("HeaderMark");
         // 数式内の = や --- を見出し記号と誤認した場合、前の本文も太字にしない。
         if (marker && !mathRanges.some((math) =>
@@ -773,8 +799,68 @@ function displayMathGapDecorations(
   return results;
 }
 
-export function buildDecorations(state: EditorState): DecorationSet {
+const MATH_BRACKET_COLORS = 3;
+
+function mathBracketDecorations(state: EditorState, math: MathRange): DecorationEntry[] {
+  const start = math.from + math.openDelimiter.length;
+  const end = math.to - math.closeDelimiter.length;
+  const marker = (from: number, to: number, className: string): DecorationEntry => ({
+    from, to, allowOverlap: true, decoration: Decoration.mark({ class: className }),
+  });
+  const entries = [
+    marker(math.from, start, "mqm-math-delimiter"),
+    marker(end, math.to, "mqm-math-delimiter"),
+  ];
+  const cursor = state.selection.main.empty ? state.selection.main.head - start : -1;
+  const pairs = mathBracketPairs(math.expression);
+  const active = pairs.find(({ open, close }) =>
+    open.from <= cursor && cursor <= open.to || close.from <= cursor && cursor <= close.to,
+  );
+  for (const pair of pairs) {
+    const color = "mqm-math-bracket-depth-" + pair.depth % MATH_BRACKET_COLORS;
+    const className = "mqm-math-bracket " + color + (pair === active ? " mqm-math-bracket-active" : "");
+    for (const bracket of [pair.open, pair.close]) {
+      entries.push(marker(start + bracket.from, start + bracket.to, className));
+    }
+  }
+  return entries;
+}
+
+function inlineMathTooltip(math: MathRange, head: number): Tooltip {
+  const pos = math.from + math.openDelimiter.length;
+  let offset = head - pos;
+  // A caret marker inside a control word would split the LaTeX command.
+  for (const command of math.expression.matchAll(/\\(?:[A-Za-z]+|.)/gu)) {
+    if (command.index < offset && offset < command.index + command[0].length) {
+      offset = command.index;
+      break;
+    }
+  }
+  const preview = math.expression.slice(0, offset) + "\\blacktriangleright " + math.expression.slice(offset);
+  return {
+    pos, above: true, arrow: true,
+    create() {
+      const dom = document.createElement("div");
+      dom.className = "mqm-math-preview";
+      try {
+        dom.innerHTML = renderMath(math.expression, false);
+        try {
+          dom.innerHTML = renderMath(preview, false);
+        } catch {
+          // A required argument may occupy the caret position.
+        }
+      } catch {
+        dom.textContent = math.expression;
+        dom.classList.add("mqm-math-fallback");
+      }
+      return { dom };
+    },
+  };
+}
+
+function buildDecorations(state: EditorState): { decorations: DecorationSet; tooltip: Tooltip | null } {
   const entries: DecorationEntry[] = [];
+  let tooltip: Tooltip | null = null;
   const segment = documentSegment(state);
 
   const text = state.doc.sliceString(segment.from, segment.to);
@@ -796,7 +882,8 @@ export function buildDecorations(state: EditorState): DecorationSet {
   )));
   entries.push(...displayMathGapDecorations(state, mathRanges));
   for (const math of mathRanges) {
-    if (editingTouches(state, math.from, math.to)) {
+    if (math.display ? editingTouches(state, math.from, math.to) :
+        !state.readOnly && state.selection.ranges.some(selection => selection.from < math.to && selection.to > math.from)) {
       if (math.display) {
         const firstLine = state.doc.lineAt(math.from);
         const lastLine = state.doc.lineAt(Math.max(math.from, math.to - 1));
@@ -821,27 +908,27 @@ export function buildDecorations(state: EditorState): DecorationSet {
             }),
           });
         }
+        entries.push({
+          from: math.from,
+          to: math.from,
+          decoration: Decoration.widget({
+            widget: new MathWidget(math.expression, true, math.from, math.openDelimiter, math.closeDelimiter),
+            block: true,
+            side: -1,
+          }),
+        });
+      } else {
+        const { head } = state.selection.main;
+        if (head >= math.from + math.openDelimiter.length && head <= math.to - math.closeDelimiter.length) {
+          tooltip = inlineMathTooltip(math, head);
+        }
       }
-      entries.push({
-        from: math.from,
-        to: math.from,
-        decoration: Decoration.widget({
-          widget: new MathWidget(
-            math.expression,
-            math.display,
-            math.from,
-            math.openDelimiter,
-            math.closeDelimiter,
-          ),
-          block: math.display,
-          side: -1,
-        }),
-      });
       entries.push({
         from: math.from,
         to: math.to,
         decoration: Decoration.mark({ class: "mqm-decoration-source mqm-math-source" }),
       });
+      entries.push(...mathBracketDecorations(state, math));
       continue;
     }
     entries.push({
@@ -876,15 +963,16 @@ export function buildDecorations(state: EditorState): DecorationSet {
     accepted.push(entry);
     coveredUntil = entry.to;
   }
-  return Decoration.set(
+  const decorations = Decoration.set(
     accepted.map((entry) =>
       entry.decoration.range(entry.from, entry.to),
     ),
     true,
   );
+  return { decorations, tooltip };
 }
 
-export const markdownDecorations = StateField.define<DecorationSet>({
+export const markdownDecorations = StateField.define<ReturnType<typeof buildDecorations>>({
   create(state) {
     ensureSyntaxTree(state, state.doc.length, 100);
     return buildDecorations(state);
@@ -899,5 +987,8 @@ export const markdownDecorations = StateField.define<DecorationSet>({
     }
     return decorations;
   },
-  provide: (field) => EditorView.decorations.from(field),
+  provide: (field) => [
+    EditorView.decorations.from(field, value => value.decorations),
+    showTooltip.from(field, value => value.tooltip),
+  ],
 });

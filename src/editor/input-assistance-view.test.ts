@@ -7,6 +7,7 @@ import { EditorView, keymap, runScopeHandlers } from "@codemirror/view";
 import { GFM } from "@lezer/markdown";
 import { afterEach, describe, expect, it } from "vitest";
 import { markdownDecorations } from "./decorations";
+import { tableEditing } from "./table-editing";
 import {
   createPairInputHandler,
   markdownInputAssistance,
@@ -26,6 +27,7 @@ function createView(document: string, cursor = document.length): EditorView {
         base: markdownLanguage,
         extensions: [GFM],
       }),
+      tableEditing({ onInsertTable: () => {} }),
       markdownInputAssistance(),
       markdownDecorations,
       EditorView.lineWrapping,
@@ -69,6 +71,49 @@ afterEach(() => {
 });
 
 describe("markdownInputAssistanceの実キーバインド", () => {
+  it("最終行のLaTeX環境に閉じコマンドと空行を挿入する", () => {
+    const view = createView("\\begin{aligned}");
+
+    expect(press(view, "Enter")).toBe(true);
+    expect(view.state.doc.toString()).toBe("\\begin{aligned}\n\n\\end{aligned}");
+    expect(view.state.doc.lineAt(view.state.selection.main.head).number).toBe(2);
+  });
+
+  it("同じ行の表示数式の開始記号に続くLaTeX環境も補完する", () => {
+    const view = createView("$$\\begin{aligned}");
+
+    expect(press(view, "Enter")).toBe(true);
+    expect(view.state.doc.toString()).toBe("$$\\begin{aligned}\n\n\\end{aligned}");
+  });
+
+  it.each(["aligned", "align*"])("EnterでLaTeX環境%sを閉じ、間の行へ移動する", (environment) => {
+    const begin = `  \\begin{${environment}}`;
+    const view = createView(`$$\n${begin}\n$$`, 3 + begin.length);
+
+    expect(press(view, "Enter")).toBe(true);
+    expect(view.state.doc.toString()).toBe(
+      `$$\n${begin}\n  \n  \\end{${environment}}\n$$`,
+    );
+    expect(view.state.selection.main.head).toBe(3 + begin.length + 3);
+  });
+
+  it("対応する閉じコマンドのあるLaTeX環境では改行だけを挿入する", () => {
+    const begin = "\\begin{aligned}";
+    const body = "\na = b\n\\end{aligned}";
+    const view = createView(begin + body, begin.length);
+
+    expect(press(view, "Enter")).toBe(true);
+    expect(view.state.doc.toString()).toBe(begin + "\n" + body);
+  });
+
+  it("コードフェンス内にLaTeXの閉じコマンドを補完しない", () => {
+    const begin = "```tex\n\\begin{aligned}";
+    const view = createView(begin + "\n```", begin.length);
+
+    expect(press(view, "Enter")).toBe(true);
+    expect(view.state.doc.toString()).toBe(begin + "\n\n```");
+  });
+
   it.each([
     ["(", ")"],
     ["[", "]"],

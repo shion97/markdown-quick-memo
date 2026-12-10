@@ -26,6 +26,22 @@ fn same_path(left: &Path, right: &Path) -> bool {
     left.to_string_lossy().to_lowercase() == right.to_string_lossy().to_lowercase()
 }
 
+#[cfg(windows)]
+pub fn ensure_tree_entry_closed(state: &AppState, path: &Path) -> Result<(), String> {
+    let path = canonical_path(path)?;
+    let workspace = state.workspace.lock().map_err(|error| error.to_string())?;
+    if workspace.documents.values().any(|document| {
+        document.path.as_ref().is_some_and(|opened| {
+            opened
+                .ancestors()
+                .any(|ancestor| same_path(ancestor, &path))
+        })
+    }) {
+        return Err("開いているファイルを閉じてから削除してください。".into());
+    }
+    Ok(())
+}
+
 pub fn document_path(
     state: &AppState,
     window: &WebviewWindow,
@@ -142,9 +158,10 @@ pub fn release_document(
 #[tauri::command]
 pub fn focus_existing(
     app: AppHandle,
+    window: WebviewWindow,
     state: State<'_, AppState>,
     path: String,
-) -> Result<bool, String> {
+) -> Result<Option<ExistingDocument>, String> {
     let path = canonical_path(Path::new(&path))?;
     let existing = {
         let workspace = state.workspace.lock().map_err(|error| error.to_string())?;
@@ -158,19 +175,31 @@ pub fn focus_existing(
             })
             .map(|(id, doc)| (id.clone(), doc.window.clone()))
     };
-    if let Some((id, label)) = existing {
-        let window = app
-            .get_webview_window(&label)
-            .ok_or("ウィンドウが見つかりません。")?;
-        window.unminimize().map_err(|error| error.to_string())?;
-        window.show().map_err(|error| error.to_string())?;
-        window.set_focus().map_err(|error| error.to_string())?;
-        window
-            .emit_to(window.label(), "select-document", id)
-            .map_err(|error| error.to_string())?;
-        return Ok(true);
+    if let Some((document_id, window_label)) = existing {
+        if window.label() != window_label {
+            let target = app
+                .get_webview_window(&window_label)
+                .ok_or("ウィンドウが見つかりません。")?;
+            target.unminimize().map_err(|error| error.to_string())?;
+            target.show().map_err(|error| error.to_string())?;
+            target.set_focus().map_err(|error| error.to_string())?;
+            target
+                .emit_to(target.label(), "select-document", &document_id)
+                .map_err(|error| error.to_string())?;
+        }
+        return Ok(Some(ExistingDocument {
+            document_id,
+            window_label,
+        }));
     }
-    Ok(false)
+    Ok(None)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExistingDocument {
+    document_id: String,
+    window_label: String,
 }
 
 fn show_exit_confirmation(app: &AppHandle, label: &str) -> Result<(), String> {
@@ -516,8 +545,7 @@ pub async fn transfer_tab(
     document_id: String,
     snapshot: serde_json::Value,
     target: Option<String>,
-    x: i32,
-    y: i32,
+    position: tauri::PhysicalPosition<i32>,
     index: usize,
 ) -> Result<Transfer, String> {
     let state = app.state::<AppState>();
@@ -565,7 +593,7 @@ pub async fn transfer_tab(
             .build();
         match created {
             Ok(created) => {
-                let _ = created.set_position(tauri::PhysicalPosition::new(x, y));
+                let _ = created.set_position(position);
             }
             Err(error) => {
                 state
@@ -663,10 +691,8 @@ pub fn cancel_transfer(
             .documents
             .values()
             .any(|doc| doc.window == transfer.target);
-        if empty {
-            if let Some(target) = app.get_webview_window(&transfer.target) {
-                let _ = target.destroy();
-            }
+        if empty && let Some(target) = app.get_webview_window(&transfer.target) {
+            let _ = target.destroy();
         }
     }
     Ok(())
@@ -770,6 +796,13 @@ pub fn close_empty_window(window: WebviewWindow, state: State<'_, AppState>) -> 
 mod tests {
     use super::*;
 
+    #[test]
+    fn transfer_position_deserializes_physical_coordinates_from_the_bridge() {
+        let position: tauri::PhysicalPosition<i32> =
+            serde_json::from_value(serde_json::json!({ "x": -1200, "y": 240 })).unwrap();
+        assert_eq!(position, tauri::PhysicalPosition::new(-1200, 240));
+    }
+
     fn pending() -> WorkspaceState {
         let mut workspace = WorkspaceState::default();
         workspace.documents.insert(
@@ -869,7 +902,8 @@ mod tests {
             "stale".into(),
             WindowSession {
                 tabs: vec![],
-                active_tab: 0,
+                active_tab: Some(0),
+                file_tree: None,
             },
         );
 
@@ -897,7 +931,8 @@ mod tests {
             "memo-1".into(),
             WindowSession {
                 tabs: vec![],
-                active_tab: 0,
+                active_tab: Some(0),
+                file_tree: None,
             },
         );
 

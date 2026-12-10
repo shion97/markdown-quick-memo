@@ -16,7 +16,7 @@ export default defineConfig({
         }
       : undefined,
     watch: {
-      ignored: ["**/src-tauri/**"],
+      ignored: ["**/src-tauri/**", "**/dist/**", "**/dist-web/**", "**/.impeccable/**"],
     },
   },
   build: {

@@ -64,6 +64,193 @@ afterEach(() => {
 });
 
 describe("複数文書のタブ", () => {
+  it("Ctrl+Oで同じWindowsファイルを別表記で選ぶと既存の編集欄を表示する", async () => {
+    const { app, root } = application();
+    const path = "C:\\メモ\\README.md";
+    const alias = "C:\\メモ\\.\\README.md";
+    app.setDocument("# 既存の文書", path);
+    const original = app.activeTab;
+    const other = app.createTab();
+    app.initialized = true;
+    dialogs.open.mockResolvedValue(alias);
+    const focus = vi.spyOn(backend, "focusExisting").mockResolvedValue({
+      documentId: original.id, windowLabel: "main",
+    });
+    const load = vi.spyOn(backend, "openDocument");
+
+    key(other.editor.contentDOM, "o");
+
+    await vi.waitFor(() => expect(root.querySelector("#document-title")?.textContent).toBe("README.md"));
+    expect(focus).toHaveBeenCalledWith(alias);
+    expect(load).not.toHaveBeenCalled();
+    expect(root.querySelectorAll("[role='tab']")).toHaveLength(2);
+  });
+
+  it("タブ見出しのファイルアイコンから無題タブを開く", async () => {
+    const { root } = application();
+    const action = root.querySelector<HTMLButtonElement>(".tabs-header [aria-label='新しいタブで新規']");
+
+    expect(action?.querySelector("svg")).toBeInstanceOf(window.SVGElement);
+    action?.click();
+    await vi.waitFor(() => expect(root.querySelectorAll("[role='tab']")).toHaveLength(2));
+    expect(root.querySelector("[role='tab'][aria-selected='true']")?.textContent).toContain("無題.md");
+  });
+
+  it("空のルートを表示し、作成した空フォルダを配下へ追加する", async () => {
+    const { app, root } = application();
+    const folder = "C:\\空のルート";
+    const created = folder + "\\新規フォルダ";
+    dialogs.open.mockResolvedValueOnce(folder);
+    vi.spyOn(backend, "listTreeDirectory").mockImplementation(async (_path, createdDirectories) =>
+      createdDirectories?.includes(created.toLowerCase())
+        ? [{ name: "新規フォルダ", path: created, directory: true }]
+        : [],
+    );
+    const create = vi.spyOn(backend, "createTreeEntry").mockResolvedValue(created);
+    const row = (name: string) => Array.from(root.querySelectorAll<HTMLButtonElement>(".file-tree-row"))
+      .find((button) => button.textContent === name);
+
+    root.querySelector<HTMLButtonElement>("#choose-folder")!.click();
+    await vi.waitFor(() => expect(row("空のルート")?.getAttribute("aria-current")).toBe("true"));
+    row("空のルート")!.click();
+    expect(row("空のルート")!.getAttribute("aria-expanded")).toBe("false");
+    root.querySelector<HTMLButtonElement>("#create-tree-folder")!.click();
+    const form = root.querySelector<HTMLFormElement>("#files form")!;
+    form.querySelector("input")!.value = "新規フォルダ";
+    form.requestSubmit();
+
+    await vi.waitFor(() => expect(row("新規フォルダ")).toBeDefined());
+    expect(create).toHaveBeenCalledWith(folder, "新規フォルダ", true);
+    expect(row("新規フォルダ")!.closest("[hidden]")).toBeNull();
+    expect(app.sessionSnapshot().fileTree).toEqual({
+      roots: [folder], excluded: [], createdDirectories: [created.toLowerCase()],
+    });
+  });
+
+  it("下部ツリーでフォルダを開閉し、選択先で作成したメモをタブに開く", async () => {
+    const { root } = application();
+    const folder = "C:\\ノート";
+    const subfolder = folder + "\\下書き";
+    const newPath = subfolder + "\\計画.md";
+    const choose = root.querySelector<HTMLButtonElement>("#files [aria-label='フォルダを開く']")!;
+    expect(choose).not.toBeNull();
+    dialogs.open.mockResolvedValue(folder);
+    const second = "C:\\資料";
+    const secondPath = second + "\\原本.md";
+    const list = vi.spyOn(backend, "listTreeDirectory").mockImplementation(async (path) => path === folder
+      ? [{ name: "下書き", path: subfolder, directory: true, children: [
+        { name: "既存.md", path: subfolder + "\\既存.md", directory: false },
+        ...(creates.mock.calls.some(([, , directory]) => !directory)
+          ? [{ name: "計画.md", path: newPath, directory: false }] : []),
+      ] }]
+      : [{ name: "原本.md", path: secondPath, directory: false }],
+    );
+    const creates = vi.spyOn(backend, "createTreeEntry").mockImplementation(async (_parent, _name, directory) =>
+      directory ? subfolder + "\\資料" : newPath,
+    );
+    const load = vi.spyOn(backend, "openDocument").mockResolvedValue({ path: newPath, content: "" });
+    const row = (name: string) => Array.from(root.querySelectorAll<HTMLButtonElement>("#files button"))
+      .find((button) => button.textContent === name);
+    const add = async (action: string, name: string) => {
+      root.querySelector<HTMLButtonElement>("#files [aria-label='" + action + "']")!.click();
+      const form = root.querySelector<HTMLFormElement>("#files form")!;
+      form.querySelector("input")!.value = name;
+      form.requestSubmit();
+      await vi.waitFor(() => expect(form.hidden).toBe(true));
+    };
+
+    choose.click();
+    await vi.waitFor(() => expect(row("下書き")).toBeDefined());
+    row("下書き")!.click();
+    expect(row("下書き")!.getAttribute("aria-expanded")).toBe("true");
+    await add("新しいフォルダを作成", "資料");
+    await add("新しいファイルを作成", "計画");
+    expect(creates.mock.calls).toEqual([[subfolder, "資料", true], [subfolder, "計画", false]]);
+    await vi.waitFor(() => expect(root.querySelector("#document-title")?.textContent).toContain("計画.md"));
+    expect(root.querySelectorAll("[role='tab']")).toHaveLength(1);
+    expect(root.querySelector("[role='tab']")?.textContent).toBe("無題.md");
+    expect(load).toHaveBeenCalledWith(newPath, expect.any(String));
+    await vi.waitFor(() => expect(row("計画.md")).toBeDefined());
+    row("下書き")!.click();
+    expect(row("下書き")!.getAttribute("aria-expanded")).toBe("false");
+    expect(row("計画.md")!.closest("[hidden]")).not.toBeNull();
+    dialogs.open.mockResolvedValue(second);
+    choose.click();
+    await vi.waitFor(() => expect(row("原本.md")).toBeDefined());
+    expect(list).toHaveBeenCalledWith(second, expect.any(Array));
+    expect(row("ノート")).toBeDefined();
+    row("原本.md")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    row("ワークスペースから削除")!.click();
+    expect(row("原本.md")).toBeUndefined();
+    expect(row("ノート")).toBeDefined();
+
+    root.querySelector<HTMLElement>(".file-tree-scroll")!.click();
+    dialogs.open.mockResolvedValueOnce("C:\\別の場所");
+    await add("新しいフォルダを作成", "新規");
+    expect(creates).toHaveBeenLastCalledWith("C:\\別の場所", "新規", true);
+    expect(dialogs.open).toHaveBeenLastCalledWith(expect.objectContaining({ directory: true, multiple: false }));
+  });
+
+  it("削除は確認後に選択した項目だけをごみ箱へ移す", async () => {
+    const { root } = application();
+    const folder = "C:\\資料";
+    const path = folder + "\\対象.md";
+    const recycle = vi.spyOn(backend, "deleteTreeEntry").mockResolvedValue(true);
+    const listing = vi.spyOn(backend, "listTreeDirectory").mockResolvedValue([{ name: "対象.md", path, directory: false }]);
+    dialogs.open.mockResolvedValueOnce(folder);
+    dialogs.ask.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    root.querySelector<HTMLButtonElement>("#choose-folder")!.click();
+    const row = () => root.querySelector<HTMLButtonElement>(".file-tree-file");
+    await vi.waitFor(() => expect(row()).not.toBeNull());
+    const remove = () => {
+      row()!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+      root.querySelector<HTMLButtonElement>("[data-tree-command='delete']")!.click();
+    };
+    remove();
+    await vi.waitFor(() => expect(dialogs.ask).toHaveBeenCalledTimes(1));
+    expect(recycle).not.toHaveBeenCalled();
+    listing.mockResolvedValue([]);
+    remove();
+    await vi.waitFor(() => expect(recycle).toHaveBeenCalledExactlyOnceWith(path));
+    await vi.waitFor(() => expect(row()).toBeNull());
+  });
+
+  it("削除したフォルダの配下をワークスペースに個別登録していても表示から外す", async () => {
+    const { root } = application();
+    const parent = "C:\\資料";
+    const child = parent + "\\下書き";
+    const memo = { name: "記録.md", path: child + "\\記録.md", directory: false };
+    dialogs.open.mockResolvedValueOnce([parent, child]);
+    dialogs.ask.mockResolvedValueOnce(true);
+    vi.spyOn(backend, "listTreeDirectory").mockImplementation(async (path) => path === parent
+      ? [{ name: "下書き", path: child, directory: true, children: [memo] }]
+      : [memo]);
+    vi.spyOn(backend, "deleteTreeEntry").mockResolvedValue(true);
+    root.querySelector<HTMLButtonElement>("#choose-folder")!.click();
+    const rows = () => Array.from(root.querySelectorAll<HTMLButtonElement>(".file-tree-row"));
+    await vi.waitFor(() => expect(rows().filter((row) => row.textContent === "下書き")).toHaveLength(2));
+
+    rows().find((row) => row.textContent === "資料")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    root.querySelector<HTMLButtonElement>("[data-tree-command='delete']")!.click();
+
+    await vi.waitFor(() => expect(rows()).toHaveLength(0));
+  });
+
+  it("境界をドラッグしてタブ欄の高さを変更できる", () => {
+    const { root } = application();
+    const parent = root.querySelector<HTMLElement>("#tabs")!;
+    const handle = root.querySelector<HTMLElement>("[role='separator'][aria-orientation='horizontal']")!;
+    expect(handle).not.toBeNull();
+    Object.defineProperty(parent, "clientHeight", { value: 500 });
+    vi.spyOn(root.querySelector(".tabs-section")!, "getBoundingClientRect").mockReturnValue(new window.DOMRect(0, 0, 240, 120));
+    handle.setPointerCapture = vi.fn();
+    handle.hasPointerCapture = vi.fn(() => false);
+    handle.dispatchEvent(new window.PointerEvent("pointerdown", { button: 0, pointerId: 1, clientY: 120 }));
+    handle.dispatchEvent(new window.PointerEvent("pointermove", { pointerId: 1, clientY: 195 }));
+    expect(parent.style.getPropertyValue("--tabs-section-height")).toBe("195px");
+    handle.dispatchEvent(new window.PointerEvent("pointerup", { pointerId: 1 }));
+  });
+
   it("ピン付きの独立幅サイドバーを使い、格納時は改行せず右端を開いてフェードする", () => {
     const { app, root } = application();
     const first = app.activeTab;
@@ -93,7 +280,7 @@ describe("複数文書のタブ", () => {
     );
     expect(root.querySelector("button[data-action='toggle-tabs-pin']")).toBeNull();
     expect(styles).not.toContain("tabs-unpinned");
-    expect(styles).toContain("margin: 0 0 12px; white-space: nowrap;");
+    expect(styles).toContain("margin: 0 2px 8px; white-space: nowrap;");
     expect(styles).toContain("margin-bottom: 4px; white-space: nowrap;");
     expect(styles).toContain("-webkit-mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent);");
     expect(styles).toContain(
@@ -253,17 +440,91 @@ describe("複数文書のタブ", () => {
     expect(app.activeTab).toBe(second);
   });
 
-  it("Ctrl+Dはタブを閉じ、最後のタブを閉じた後は空の新規文書になる", async () => {
-    const { app } = application();
+  it("Ctrl+Dで最後のタブを閉じると専用画面から新規作成できる", async () => {
+    const { app, root } = application();
     app.createTab();
     const event = key(app.activeTab.editor.contentDOM, "d");
     expect(event.defaultPrevented).toBe(true);
     await vi.waitFor(() => expect(app.tabs).toHaveLength(1));
     app.setDocument("保存済み", "C:\\memo.md");
     key(app.activeTab.editor.contentDOM, "d");
-    await vi.waitFor(() => expect(app.activeTab.path).toBeNull());
-    expect(app.tabs).toHaveLength(1);
-    expect(app.activeTab.editor.state.doc.toString()).toBe("");
+    await vi.waitFor(() => expect(root.querySelector<HTMLElement>("#no-document")?.hidden).toBe(false));
+    expect(root.querySelectorAll("[role='tab']")).toHaveLength(0);
+    expect(root.querySelector(".cm-content")).toBeNull();
+    expect(app.sessionSnapshot()).toEqual({ tabs: [], activeTab: null });
+    root.querySelector<HTMLButtonElement>("#no-document [data-action='new']")!.click();
+    await vi.waitFor(() => expect(root.querySelector("[role='tab']")?.textContent).toBe("無題.md"));
+    expect(root.querySelector<HTMLElement>("#no-document")?.hidden).toBe(true);
+    await app.closeTab(app.activeTab);
+    dialogs.open.mockResolvedValueOnce("C:\\開く.md");
+    vi.spyOn(backend, "openDocument").mockResolvedValue({ path: "C:\\開く.md", content: "読み込んだ本文" });
+    root.querySelector<HTMLButtonElement>("#no-document [data-action='open']")!.click();
+    await vi.waitFor(() => expect(root.querySelector(".cm-content")?.textContent).toBe("読み込んだ本文"));
+  });
+
+  it("ルート登録がない旧セッションのワークスペース文書を復元しない", async () => {
+    const { app, root } = application();
+    vi.spyOn(backend, "registerDocument").mockResolvedValue();
+    vi.spyOn(backend, "releaseDocument").mockResolvedValue();
+    const open = vi.spyOn(backend, "openDocument")
+      .mockResolvedValue({ path: "C:\\メモ\\以前の文書.md", content: "以前の本文" });
+
+    const failures = await app.restoreWindowSession({
+      tabs: [{ path: "C:\\メモ\\以前の文書.md", preview: false, workspace: true }],
+      activeTab: 0,
+    });
+
+    expect(failures).toEqual([]);
+    expect(open).not.toHaveBeenCalled();
+    expect(root.querySelector<HTMLElement>("#no-document")?.hidden).toBe(false);
+    expect(root.querySelector(".cm-content")).toBeNull();
+  });
+
+  it("未選択として保存したセッションでは復元中も本文を表示しない", async () => {
+    const { app, root } = application();
+    const path = "C:\\通常の文書.md";
+    let complete!: (payload: { path: string; content: string }) => void;
+    const open = vi.spyOn(backend, "openDocument").mockImplementation(() => new Promise((resolve) => { complete = resolve; }));
+
+    const restoring = app.restoreWindowSession({ tabs: [{ path, preview: false }], activeTab: null });
+    await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+    expect(root.querySelector<HTMLElement>("#no-document")?.hidden).toBe(false);
+    expect(root.querySelector(".tab-editor:not([hidden])")).toBeNull();
+    complete({ path, content: "復元された本文" });
+    await restoring;
+
+    expect(root.querySelector("[role='tab']")?.textContent).toBe("通常の文書.md");
+    expect(root.querySelector(".tab-editor:not([hidden])")).toBeNull();
+  });
+
+  it("最後の通常タブを閉じてもワークスペース文書を勝手に表示しない", async () => {
+    const { app, root } = application();
+    const folder = "C:\\メモ";
+    const workspacePath = folder + "\\ワークスペース文書.md";
+    const normalPath = "C:\\通常の文書.md";
+    vi.spyOn(backend, "listTreeDirectory").mockResolvedValue([
+      { name: "ワークスペース文書.md", path: workspacePath, directory: false },
+    ]);
+    vi.spyOn(backend, "registerDocument").mockResolvedValue();
+    vi.spyOn(backend, "releaseDocument").mockResolvedValue();
+    vi.spyOn(backend, "openDocument").mockImplementation(async (path) => ({ path, content: path }));
+    await app.restoreWindowSession({
+      tabs: [{ path: workspacePath, preview: false, workspace: true }, { path: normalPath, preview: false }],
+      activeTab: 1,
+      fileTree: { roots: [folder], excluded: [] },
+    });
+
+    await app.closeTab(app.activeTab);
+
+    expect(root.querySelector<HTMLElement>("#no-document")?.hidden).toBe(false);
+    expect(root.querySelector(".tab-editor:not([hidden])")).toBeNull();
+    expect(app.sessionSnapshot().activeTab).toBeNull();
+    root.querySelector<HTMLButtonElement>(".file-tree-file")!.click();
+    await vi.waitFor(() => expect(root.querySelector("#document-title")?.textContent).toBe("ワークスペース文書.md"));
+    expect(root.querySelector(".file-tree-file")?.getAttribute("aria-current")).toBe("page");
+    root.querySelector(".file-tree-file")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    root.querySelector<HTMLButtonElement>("[data-tree-command='exclude']")!.click();
+    await vi.waitFor(() => expect(root.querySelector<HTMLElement>("#no-document")?.hidden).toBe(false));
   });
 
   it("未保存タブの閉じる確認をキャンセルすると本文を保持する", async () => {
@@ -279,7 +540,7 @@ describe("複数文書のタブ", () => {
     const { app } = application();
     app.initialized = true;
     edit(app.activeTab, "残す");
-    vi.spyOn(backend, "focusExisting").mockResolvedValue(true);
+    vi.spyOn(backend, "focusExisting").mockResolvedValue({ documentId: "other-file", windowLabel: "another-window" });
     const open = vi.spyOn(backend, "openDocument");
     await app.openRequestedPath("C:\\existing.md", true);
     expect(open).not.toHaveBeenCalled();
@@ -374,7 +635,7 @@ describe("複数文書のタブ", () => {
     const { app } = application();
     app.initialized = true;
     dialogs.open.mockResolvedValue(["C:\\one.md", "C:\\two.md"]);
-    vi.spyOn(backend, "focusExisting").mockResolvedValue(false);
+    vi.spyOn(backend, "focusExisting").mockResolvedValue(null);
     vi.spyOn(backend, "registerDocument").mockResolvedValue();
     const open = vi.spyOn(backend, "openDocument").mockImplementation(async (path) => ({
       path,
@@ -395,7 +656,7 @@ describe("複数文書のタブ", () => {
     const original = app.activeTab;
     app.initialized = true;
     dialogs.open.mockResolvedValue(["C:\\one.md", "C:\\two.md"]);
-    vi.spyOn(backend, "focusExisting").mockResolvedValue(false);
+    vi.spyOn(backend, "focusExisting").mockResolvedValue(null);
     vi.spyOn(backend, "registerDocument").mockResolvedValue();
     vi.spyOn(backend, "openDocument").mockImplementation(async (path) => ({ path, content: path }));
 
@@ -411,7 +672,7 @@ describe("複数文書のタブ", () => {
     const { app } = application();
     app.initialized = true;
     dialogs.open.mockResolvedValue(["C:\\missing.md", "C:\\valid.md"]);
-    vi.spyOn(backend, "focusExisting").mockResolvedValue(false);
+    vi.spyOn(backend, "focusExisting").mockResolvedValue(null);
     vi.spyOn(backend, "openDocument").mockImplementation(async (path) => {
       if (path.includes("missing")) throw new Error("見つかりません");
       return { path, content: "復元済み" };

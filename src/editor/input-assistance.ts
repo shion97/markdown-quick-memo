@@ -16,12 +16,12 @@ import {
   Prec,
 } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
-import { findTable, tableRowRanges } from "./tables";
 import { parseQuotePrefix } from "./quote-prefix";
 
 interface Continuation {
   replacementFrom?: number;
   replacementTo?: number;
+  cursorOffset?: number;
   inserted: string;
 }
 
@@ -137,14 +137,43 @@ function inCodeBlock(view: EditorView, position: number): boolean {
   return node.name.includes("Code") && node.name !== "InlineCode";
 }
 
+const LATEX_ENVIRONMENT = /^([ \t]*)(?:(?:\$\$|\\\[)[ \t]*)?\\(begin|end)\{([A-Za-z][\w*.-]*)\}/;
+
+function latexContinuation(view: EditorView, lineNumber: number, beforeCursor: string): Continuation | null {
+  const begin = LATEX_ENVIRONMENT.exec(beforeCursor);
+  if (!begin || begin[2] !== "begin" || begin[0] !== beforeCursor) return null;
+
+  const [, indentation, , environment] = begin;
+  let depth = 1;
+  const doc = view.state.doc;
+  const remainingLines = lineNumber < doc.lines ? doc.iterLines(lineNumber + 1) : [];
+  for (const text of remainingLines) {
+    if (/^[ \t]*(?:\$\$|\\\]|```|~~~)/.test(text)) break;
+    const command = LATEX_ENVIRONMENT.exec(text);
+    if (command && command[3] === environment) {
+      depth += command[2] === "begin" ? 1 : -1;
+      if (depth === 0) return null;
+    }
+  }
+
+  const body = "\n" + indentation;
+  return {
+    inserted: body + "\n" + indentation + "\\end{" + environment + "}",
+    cursorOffset: body.length,
+  };
+}
+
 function insertContinuation(view: EditorView): boolean {
   const selection = view.state.selection.main;
-  if (!selection.empty || inCodeBlock(view, selection.head)) {
+  if (view.composing || !selection.empty || inCodeBlock(view, selection.head)) {
     return false;
   }
   const line = view.state.doc.lineAt(selection.head);
   const cursorOffset = selection.head - line.from;
-  const continuation = continuationForLine(line.text, cursorOffset);
+  const latex = selection.head === line.to
+    ? latexContinuation(view, line.number, line.text.slice(0, cursorOffset))
+    : null;
+  const continuation = latex ?? continuationForLine(line.text, cursorOffset);
   const replacementFrom =
     line.from + (continuation.replacementFrom ?? cursorOffset);
   const replacementTo = line.from + (continuation.replacementTo ?? cursorOffset);
@@ -155,7 +184,7 @@ function insertContinuation(view: EditorView): boolean {
       insert: continuation.inserted,
     },
     selection: {
-      anchor: replacementFrom + continuation.inserted.length,
+      anchor: replacementFrom + (continuation.cursorOffset ?? continuation.inserted.length),
     },
     userEvent: "input",
   });
@@ -289,65 +318,6 @@ function handleTab(view: EditorView, remove: boolean): boolean {
   return true;
 }
 
-function insideTable(view: EditorView, position: number): boolean {
-  return findTable(view.state, position) !== null;
-}
-
-function moveAcrossTableCellBoundary(
-  view: EditorView,
-  direction: "backward" | "forward",
-): boolean {
-  const selection = view.state.selection.main;
-  const line = view.state.doc.lineAt(selection.head);
-  if (
-    view.state.selection.ranges.length !== 1 ||
-    !selection.empty ||
-    !insideTable(view, line.from)
-  ) {
-    return false;
-  }
-  const cells = tableRowRanges(line).cells;
-  const cellIndex = cells.findIndex(
-    (cell) => selection.head >= cell.from && selection.head <= cell.to,
-  );
-  const currentCell = cellIndex >= 0 ? cells[cellIndex] : undefined;
-  const target = currentCell
-    ? direction === "forward" && selection.head === currentCell.to
-      ? cells[cellIndex + 1]?.from
-      : direction === "backward" && selection.head === currentCell.from
-        ? cells[cellIndex - 1]?.to
-        : undefined
-    : direction === "forward" && selection.head < (cells[0]?.from ?? 0)
-      ? cells[0]?.from
-      : direction === "backward" &&
-          selection.head > (cells[cells.length - 1]?.to ?? line.to)
-        ? cells[cells.length - 1]?.to
-        : undefined;
-  if (target === undefined) {
-    return false;
-  }
-  view.dispatch({
-    selection: { anchor: target },
-    scrollIntoView: true,
-    userEvent: "select",
-  });
-  return true;
-}
-
-function moveCursorBackward(view: EditorView): boolean {
-  return (
-    moveAcrossTableCellBoundary(view, "backward") ||
-    cursorCharBackwardLogical(view)
-  );
-}
-
-function moveCursorForward(view: EditorView): boolean {
-  return (
-    moveAcrossTableCellBoundary(view, "forward") ||
-    cursorCharForwardLogical(view)
-  );
-}
-
 export function createPairInputHandler(): (
   view: EditorView,
   from: number,
@@ -441,8 +411,8 @@ export function markdownInputAssistance(): Extension {
         { key: "Shift-Enter", run: insertPlainLineBreak },
         { key: "Tab", run: (view) => handleTab(view, false) },
         { key: "Shift-Tab", run: (view) => handleTab(view, true) },
-        { key: "ArrowLeft", run: moveCursorBackward },
-        { key: "ArrowRight", run: moveCursorForward },
+        { key: "ArrowLeft", run: cursorCharBackwardLogical },
+        { key: "ArrowRight", run: cursorCharForwardLogical },
         { key: "ArrowUp", run: cursorLineUp },
         { key: "ArrowDown", run: cursorLineDown },
         { key: "Shift-ArrowLeft", run: selectCharBackwardLogical },

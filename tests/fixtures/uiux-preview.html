@@ -5,6 +5,39 @@ import { MarkdownQuickMemoApplication } from '/src/app.ts';
 import { backend } from '/src/bridge/tauri.ts';
 const params = new URLSearchParams(location.search);
 window.__TAURI_INTERNALS__ = { invoke: async (command) => command === 'plugin:dialog|save' ? 'C:\\確認用メモ.md' : null };
+if (params.has('files')) {
+  const rootFolder = 'C:\\作業ノート';
+  const drafts = rootFolder + '\\下書き';
+  const entries = new Map([
+    [rootFolder, [
+      { name: '下書き', path: drafts, directory: true },
+      { name: '会議メモ.md', path: rootFolder + '\\会議メモ.md', directory: false },
+    ]],
+    [drafts, [{ name: '設計メモ.md', path: drafts + '\\設計メモ.md', directory: false }]],
+  ]);
+  if (params.has('empty-folder-root')) entries.set(rootFolder, []);
+  const originalInvoke = window.__TAURI_INTERNALS__.invoke;
+  window.__TAURI_INTERNALS__.invoke = (command, args) =>
+    command === 'plugin:dialog|open' && args.options.directory
+      ? Promise.resolve(rootFolder)
+      : originalInvoke(command, args);
+  const scan = (path, createdDirectories) => (entries.get(path) ?? []).flatMap(entry => {
+    if (!entry.directory) return [entry];
+    const children = scan(entry.path, createdDirectories);
+    return children.length || createdDirectories.includes(entry.path.toLowerCase())
+      ? [{ ...entry, children }] : [];
+  });
+  backend.listTreeDirectory = async (path, createdDirectories) => scan(path, createdDirectories);
+  backend.createTreeEntry = async (parent, name, directory) => {
+    const filename = directory || /\.md$/i.test(name) ? name : name + '.md';
+    const path = parent + '\\' + filename;
+    if (entries.get(parent).some((entry) => entry.path === path)) throw new Error('同名の項目があります。');
+    entries.get(parent).push({ name: filename, path, directory });
+    if (directory) entries.set(path, []);
+    return path;
+  };
+  backend.openDocument = async (path) => ({ path, content: '' });
+}
 backend.saveDocument = async (_content, revision, path) => {
   await new Promise(resolve => setTimeout(resolve, 600));
   if (params.has('error')) throw new Error('確認用：保存先への書き込み権限がありません。保存先を確認して再試行してください。');
