@@ -4,7 +4,13 @@ import 'katex/dist/katex.min.css';
 import { MarkdownQuickMemoApplication } from '/src/app.ts';
 import { backend } from '/src/bridge/tauri.ts';
 const params = new URLSearchParams(location.search);
-window.__TAURI_INTERNALS__ = { invoke: async (command) => command === 'plugin:dialog|save' ? 'C:\\確認用メモ.md' : null };
+const hotkey = { shortcut: 'Ctrl+Alt+M', registered: true, lastTriggeredAtMs: null, error: null };
+window.__TAURI_INTERNALS__ = { invoke: async (command, args) => {
+  if (command === 'plugin:dialog|save') return 'C:\\確認用メモ.md';
+  if (command === 'update_hotkey') hotkey.shortcut = args.shortcut;
+  if (command === 'hotkey_status' || command === 'update_hotkey') return hotkey;
+  return null;
+} };
 if (params.has('files')) {
   const rootFolder = 'C:\\作業ノート';
   const drafts = rootFolder + '\\下書き';
@@ -52,11 +58,9 @@ if (!params.has('empty')) {
   app.activeTab.editor.dispatch({selection:{anchor:app.activeTab.editor.state.doc.length}});
 }
 if (params.get('theme') === 'dark') {
-  for (const sheet of document.styleSheets) for (const rule of sheet.cssRules) {
-    if (rule.conditionText === '(prefers-color-scheme: dark)') for (const nested of rule.cssRules) {
-      if (nested.selectorText === ':root') document.documentElement.style.cssText += nested.style.cssText;
-    }
-  }
+  const theme = document.querySelector('#theme-select');
+  theme.value = 'dark';
+  theme.dispatchEvent(new Event('change'));
 }
 if (params.has('menu') || params.has('shortcuts')) document.querySelector('button[data-action="more"]').click();
 if (params.has('shortcuts')) document.querySelector('button[data-action="shortcuts"]').click();

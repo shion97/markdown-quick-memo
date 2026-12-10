@@ -449,6 +449,7 @@ describe("複数文書のタブ", () => {
     app.setDocument("保存済み", "C:\\memo.md");
     key(app.activeTab.editor.contentDOM, "d");
     await vi.waitFor(() => expect(root.querySelector<HTMLElement>("#no-document")?.hidden).toBe(false));
+    expect(root.querySelector("#no-document")?.textContent).not.toContain("文書を開いていません");
     expect(root.querySelectorAll("[role='tab']")).toHaveLength(0);
     expect(root.querySelector(".cm-content")).toBeNull();
     expect(app.sessionSnapshot()).toEqual({ tabs: [], activeTab: null });
