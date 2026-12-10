@@ -7,6 +7,7 @@ import { EditorView, keymap, runScopeHandlers } from "@codemirror/view";
 import { GFM } from "@lezer/markdown";
 import { afterEach, describe, expect, it } from "vitest";
 import { markdownDecorations } from "./decorations";
+import { tableEditing } from "./table-editing";
 import {
   createPairInputHandler,
   markdownInputAssistance,
@@ -26,6 +27,7 @@ function createView(document: string, cursor = document.length): EditorView {
         base: markdownLanguage,
         extensions: [GFM],
       }),
+      tableEditing({ onInsertTable: () => {} }),
       markdownInputAssistance(),
       markdownDecorations,
       EditorView.lineWrapping,

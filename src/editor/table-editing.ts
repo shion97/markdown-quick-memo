@@ -1,7 +1,7 @@
 import { isolateHistory } from "@codemirror/commands";
-import { EditorState, Prec, StateEffect, StateField, findClusterBreak, type Extension } from "@codemirror/state";
+import { EditorSelection, EditorState, Prec, StateEffect, StateField, findClusterBreak, type Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin, keymap, type ViewUpdate } from "@codemirror/view";
-import { clipboardCellText, findTable, markdownCellText, readClipboardTable, serializeTable, tableMatrix, tableMathRanges, tableRowRanges, type MarkdownTable, type TableAlignment, type TableCellRange } from "./tables";
+import { clipboardCellText, findTable, markdownCellText, readClipboardTable, serializeTable, tableBreakRanges, tableFromLine, tableMatrix, tableMathRanges, tableRowRanges, type MarkdownTable, type TableAlignment, type TableCellRange } from "./tables";
 
 export interface CellCoordinate { row: number; column: number }
 interface TableInteraction {
@@ -52,20 +52,22 @@ function clampCell(table: MarkdownTable, cell: CellCoordinate): CellCoordinate {
   return { row: Math.max(0, Math.min(table.rows.length - 1, cell.row)), column: Math.max(0, Math.min(table.columns - 1, cell.column)) };
 }
 
-function cellPosition(table: MarkdownTable, cell: CellCoordinate): number {
-  return table.rows[cell.row]!.cells[cell.column]?.from ?? table.rows[cell.row]!.line.to;
-}
-
-function moveTo(view: EditorView, table: MarkdownTable, cell: CellCoordinate, selected = false, anchor = cell): void {
+function moveTo(view: EditorView, table: MarkdownTable, cell: CellCoordinate, { selectionAnchor, atEnd = false }: {
+  selectionAnchor?: CellCoordinate; atEnd?: boolean;
+} = {}): void {
   const target = clampCell(table, cell);
-  view.dispatch({ selection: { anchor: cellPosition(table, target) },
-    effects: tableInteractionEffect.of({ tableFrom: table.from, head: target, anchor, selected }), scrollIntoView: true, userEvent: "select" });
+  const row = table.rows[target.row]!;
+  const range = row.cells[target.column];
+  const position = (atEnd ? range?.to : range?.from) ?? row.line.to;
+  view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(position, atEnd && range?.text ? -1 : 1)]),
+    effects: tableInteractionEffect.of({ tableFrom: table.from, head: target, anchor: selectionAnchor ?? target, selected: Boolean(selectionAnchor) }),
+    scrollIntoView: true, userEvent: "select" });
 }
 
 export function selectTableCells(view: EditorView, anchor: CellCoordinate, head = anchor): boolean {
   const current = context(view);
   if (!current) return false;
-  moveTo(view, current.table, head, true, clampCell(current.table, anchor));
+  moveTo(view, current.table, head, { selectionAnchor: clampCell(current.table, anchor) });
   return true;
 }
 
@@ -87,29 +89,65 @@ function replaceTable(view: EditorView, table: MarkdownTable, rows: string[][], 
   const line = local.doc.line(target.row === 0 ? 1 : target.row + 2);
   const position = tableRowRanges(line).cells[target.column]?.from ?? line.to;
   const interaction = view.state.field(tableInteraction, false);
-  view.dispatch({ changes: { from: table.from, to: table.to, insert: source }, selection: { anchor: table.from + position },
+  view.dispatch({ changes: { from: table.from, to: table.to, insert: source }, selection: EditorSelection.create([EditorSelection.cursor(table.from + position, 1)]),
     effects: tableInteractionEffect.of(keepSelection && interaction ? interaction : { tableFrom: table.from, anchor: target, head: target, selected: false }),
     annotations: isolateHistory.of("full"), userEvent: "input.table" });
 }
 
-function navigate(view: EditorView, direction: "next" | "previous" | "down"): boolean {
+function navigate(view: EditorView, direction: "next" | "previous" | "up" | "down" | "enter"): boolean {
   if (view.composing) return false;
   const current = context(view);
   if (!current) return false;
   const { table, cell } = current;
   let row = cell.row;
   let column = cell.column;
-  if (direction === "down") row += 1;
+  if (direction === "up") row -= 1;
+  else if (direction === "down" || direction === "enter") row += 1;
   else if (direction === "next") { column += 1; if (column >= table.columns) { column = 0; row += 1; } }
   else { column -= 1; if (column < 0) { column = table.columns - 1; row -= 1; } }
-  if (row < 0) { moveTo(view, table, { row: 0, column: 0 }); return true; }
+  if (row < 0) {
+    if (direction === "up") return exitTable(view, "above");
+    moveTo(view, table, { row: 0, column: 0 });
+    return true;
+  }
   if (row >= table.rows.length) {
-    if (direction === "down") return exitTable(view, false);
+    if (direction === "down") return exitTable(view, "below");
     if (view.state.readOnly) return true;
     const rows = tableMatrix(table);
     rows.push(Array.from({ length: table.columns }, () => ""));
     replaceTable(view, table, rows, table.alignments, { row, column });
   } else moveTo(view, table, { row, column });
+  return true;
+}
+
+function moveHorizontally(view: EditorView, forward: boolean): boolean {
+  const selection = view.state.selection.main;
+  if (view.composing || view.state.selection.ranges.length !== 1 || !selection.empty) return false;
+  const current = context(view);
+  if (!current) return false;
+  const { table, cell } = current;
+  const range = table.rows[cell.row]!.cells[cell.column];
+  if (range && (selection.head < range.from || selection.head > range.to)) {
+    moveTo(view, table, cell, { atEnd: selection.head > range.to });
+    return true;
+  }
+  if (range && (forward ? selection.head < range.to : selection.head > range.from)) {
+    const offset = selection.head - range.from;
+    const lineBreak = tableBreakRanges(range.text).find(({ from, to }) => forward ? from <= offset && offset < to : from < offset && offset <= to);
+    const target = lineBreak ? (forward ? lineBreak.to : lineBreak.from) : findClusterBreak(range.text, offset, forward);
+    view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(range.from + target, target === range.to - range.from ? -1 : 1)]),
+      scrollIntoView: true, userEvent: "select" });
+    return true;
+  }
+
+  const adjacent = cell.column + (forward ? 1 : -1);
+  if (0 <= adjacent && adjacent < table.columns) {
+    moveTo(view, table, { row: cell.row, column: adjacent }, { atEnd: !forward });
+    return true;
+  }
+  const row = cell.row + (forward ? 1 : -1);
+  if (row < 0 || row >= table.rows.length) return exitTable(view, forward ? "below" : "above");
+  moveTo(view, table, { row, column: 0 }, { atEnd: !forward });
   return true;
 }
 
@@ -121,27 +159,38 @@ function lineBreak(view: EditorView): boolean {
   const selection = view.state.selection.main;
   const { table, cell } = current;
   const existing = table.rows[cell.row]!.cells[cell.column];
+  const insert = "<br>";
   if (!existing) {
     const rows = tableMatrix(table);
-    rows[cell.row]![cell.column] = "<br>";
+    rows[cell.row]![cell.column] = insert;
     replaceTable(view, table, rows, table.alignments, cell);
     return true;
   }
   if (selection.from < existing.from || selection.to > existing.to) return false;
-  view.dispatch({ changes: { from: selection.from, to: selection.to, insert: "<br>" }, selection: { anchor: selection.from + 4 },
+  view.dispatch({ changes: { from: selection.from, to: selection.to, insert }, selection: { anchor: selection.from + insert.length },
     annotations: isolateHistory.of("full"), userEvent: "input.table" });
   return true;
 }
 
-function exitTable(view: EditorView, deselectOnly = true): boolean {
+function exitTable(view: EditorView, direction: "above" | "below" | "escape" = "escape"): boolean {
   if (view.composing) return false;
   const current = context(view);
   if (!current) return false;
-  if (deselectOnly && view.state.field(tableInteraction, false)?.selected) {
+  if (direction === "escape" && view.state.field(tableInteraction, false)?.selected) {
     moveTo(view, current.table, current.cell);
     return true;
   }
   const { table } = current;
+  if (direction === "above") {
+    const previousLine = view.state.doc.lineAt(table.from).number - 1;
+    if (previousLine > 0) {
+      view.dispatch({ selection: { anchor: view.state.doc.line(previousLine).to }, scrollIntoView: true, userEvent: "select" });
+    } else if (!view.state.readOnly) {
+      view.dispatch({ changes: { from: table.from, insert: "\n" }, selection: { anchor: table.from },
+        annotations: isolateHistory.of("full"), userEvent: "input.table", scrollIntoView: true });
+    }
+    return true;
+  }
   const nextLine = view.state.doc.lineAt(table.to).number + 1;
   if (nextLine <= view.state.doc.lines && view.state.doc.line(nextLine).text === "") {
     view.dispatch({ selection: { anchor: view.state.doc.line(nextLine).from }, effects: tableInteractionEffect.of(null), scrollIntoView: true });
@@ -149,7 +198,9 @@ function exitTable(view: EditorView, deselectOnly = true): boolean {
     const insert = table.to === view.state.doc.length ? "\n\n" : "\n";
     view.dispatch({ changes: { from: table.to, insert }, selection: { anchor: table.to + insert.length }, effects: tableInteractionEffect.of(null),
       annotations: isolateHistory.of("full"), userEvent: "input.table", scrollIntoView: true });
-  } else view.dispatch({ selection: { anchor: Math.min(view.state.doc.length, table.to + 1) }, effects: tableInteractionEffect.of(null) });
+  } else if (table.to < view.state.doc.length) {
+    view.dispatch({ selection: { anchor: table.to + 1 }, scrollIntoView: true, userEvent: "select" });
+  }
   return true;
 }
 
@@ -158,18 +209,21 @@ function extendSelection(view: EditorView, rowOffset: number, columnOffset: numb
   const interaction = view.state.field(tableInteraction, false);
   const current = context(view);
   if (!current || !interaction?.selected) return false;
-  moveTo(view, current.table, { row: interaction.head.row + rowOffset, column: interaction.head.column + columnOffset }, true, interaction.anchor);
+  moveTo(view, current.table, { row: interaction.head.row + rowOffset, column: interaction.head.column + columnOffset }, { selectionAnchor: interaction.anchor });
   return true;
 }
 
-function clearCells(view: EditorView): boolean {
+function clearCells(view: EditorView, forward: boolean): boolean {
   if (view.composing) return false;
   const interaction = view.state.field(tableInteraction, false);
   const current = context(view);
   if (!current || !interaction?.selected) return false;
   if (view.state.readOnly) return true;
-  const rows = tableMatrix(current.table);
   const area = bounds(interaction);
+  if (!forward && area.top === 0 && area.left === 0 && area.bottom === current.table.rows.length - 1 && area.right === current.table.columns - 1) {
+    return runTableAction(view, "table-delete");
+  }
+  const rows = tableMatrix(current.table);
   for (let row = area.top; row <= area.bottom; row += 1) for (let column = area.left; column <= area.right; column += 1) rows[row]![column] = "";
   replaceTable(view, current.table, rows, current.table.alignments, interaction.head, true);
   return true;
@@ -178,6 +232,12 @@ function clearCells(view: EditorView): boolean {
 function cellDeletion(cell: TableCellRange, from: number, to: number) {
   let start = from - cell.from;
   let end = to - cell.from;
+  for (const range of tableBreakRanges(cell.text)) {
+    if (start < range.to && end > range.from) {
+      start = Math.min(start, range.from);
+      end = Math.max(end, range.to);
+    }
+  }
   // An escaped pipe must stay escaped or be deleted with its escape.
   for (const match of cell.text.matchAll(/\\+\|/g)) {
     const pipe = match.index + match[0].length - 1;
@@ -198,12 +258,29 @@ function cellDeletion(cell: TableCellRange, from: number, to: number) {
 
 function deleteCellText(view: EditorView, forward: boolean): boolean {
   if (view.composing) return false;
-  if (clearCells(view)) return true;
+  if (clearCells(view, forward)) return true;
+  const selection = view.state.selection.main;
   const current = context(view);
+  if (!forward && !selection.empty) {
+    const table = current?.table ?? findTable(view.state, selection.anchor);
+    if (table) {
+      const firstCell = table.rows[0]!.cells[0]!;
+      const lastCell = table.rows.at(-1)!.cells.at(-1)!;
+      // A drag can include every visible cell without selecting the hidden outer pipes.
+      const fullSource = selection.from <= table.from && selection.to >= table.to;
+      const fullContents = firstCell !== lastCell && selection.from <= firstCell.from && selection.to >= lastCell.to;
+      if (fullSource || fullContents) {
+        if (view.state.readOnly) return true;
+        const from = Math.min(selection.from, table.from);
+        view.dispatch({ changes: { from, to: Math.max(selection.to, table.to) }, selection: { anchor: from },
+          annotations: isolateHistory.of("full"), userEvent: "delete.selection" });
+        return true;
+      }
+    }
+  }
   if (!current) return false;
   if (view.state.readOnly) return true;
   const { table, cell } = current;
-  const selection = view.state.selection.main;
   if (selection.empty) {
     const existing = table.rows[cell.row]!.cells[cell.column];
     if (!existing || selection.head < existing.from || selection.head > existing.to) return true;
@@ -211,7 +288,9 @@ function deleteCellText(view: EditorView, forward: boolean): boolean {
     const target = existing.from + findClusterBreak(existing.text, offset, forward, forward);
     if (target === selection.head) return true;
     const change = cellDeletion(existing, Math.min(target, selection.head), Math.max(target, selection.head));
-    view.dispatch({ changes: change, selection: { anchor: change.cursor }, userEvent: forward ? "delete.forward" : "delete.backward" });
+    const assoc = change.cursor === change.from + change.insert.length && change.insert ? -1 : 1;
+    view.dispatch({ changes: change, selection: EditorSelection.create([EditorSelection.cursor(change.cursor, assoc)]),
+      userEvent: forward ? "delete.forward" : "delete.backward" });
   } else {
     const changes = table.rows.flatMap(row => row.cells.flatMap(existing => {
       const from = Math.max(existing.from, selection.from), to = Math.min(existing.to, selection.to);
@@ -238,7 +317,7 @@ export function runTableAction(view: EditorView, action: TableAction, coordinate
       column: action === "select-row" || action === "select-table" ? 0 : cell.column };
     const head = { row: action === "select-column" || action === "select-table" ? table.rows.length - 1 : cell.row,
       column: action === "select-row" || action === "select-table" ? table.columns - 1 : cell.column };
-    moveTo(view, table, head, true, anchor);
+    moveTo(view, table, head, { selectionAnchor: anchor });
     return true;
   }
   if (view.state.readOnly) return false;
@@ -331,10 +410,29 @@ const menuActions: [TableAction, string][] = [
 ];
 
 interface TableCallbacks { onInsertTable: () => void }
+
+const separateTableFromInput = EditorState.transactionFilter.of(transaction => {
+  if (!transaction.docChanged || !transaction.isUserEvent("input")) return transaction;
+  const { startState, changes, newDoc } = transaction;
+  const gaps = new Set<number>();
+  changes.iterChanges((_from, to, newFrom, newTo) => {
+    if (newFrom === newTo) return;
+    const table = tableFromLine(startState, startState.doc.lineAt(to).number + 1);
+    if (!table) return;
+    const heading = newDoc.lineAt(changes.mapPos(table.from, 1));
+    if (heading.number > 1 && newDoc.line(heading.number - 1).text.trim()) {
+      gaps.add(heading.from);
+    }
+  });
+  return gaps.size ? [transaction, { changes: [...gaps].map(from => ({ from, insert: "\n" })), sequential: true }] : transaction;
+});
+
 export function tableEditing(callbacks: TableCallbacks): Extension {
-  return [tableInteraction, Prec.highest(keymap.of([
+  return [tableInteraction, separateTableFromInput, Prec.highest(keymap.of([
     { key: "Tab", run: view => navigate(view, "next") }, { key: "Shift-Tab", run: view => navigate(view, "previous") },
-    { key: "Enter", run: view => navigate(view, "down") }, { key: "ArrowDown", run: view => navigate(view, "down") },
+    { key: "Enter", run: view => navigate(view, "enter") },
+    { key: "ArrowUp", run: view => navigate(view, "up") }, { key: "ArrowDown", run: view => navigate(view, "down") },
+    { key: "ArrowLeft", run: view => moveHorizontally(view, false) }, { key: "ArrowRight", run: view => moveHorizontally(view, true) },
     { key: "Shift-Enter", run: lineBreak }, { key: "Escape", run: view => exitTable(view) },
     { key: "Shift-ArrowUp", run: view => extendSelection(view, -1, 0) }, { key: "Shift-ArrowDown", run: view => extendSelection(view, 1, 0) },
     { key: "Shift-ArrowLeft", run: view => extendSelection(view, 0, -1) }, { key: "Shift-ArrowRight", run: view => extendSelection(view, 0, 1) },
@@ -376,7 +474,7 @@ export function tableEditing(callbacks: TableCallbacks): Extension {
       const current = context(this.view);
       if (event.shiftKey && current?.table.from === target.table.from) {
         const anchor = this.view.state.field(tableInteraction, false)?.anchor ?? current.cell;
-        moveTo(this.view, target.table, target.cell, true, anchor);
+        moveTo(this.view, target.table, target.cell, { selectionAnchor: anchor });
         this.view.focus();
         return true;
       }
