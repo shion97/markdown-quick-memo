@@ -3,6 +3,9 @@ dist-web/
 node_modules/
 src-tauri/target/
 src-tauri/gen/
+sample/
+tmp/
+.pnpm-store/
 
 # Local secrets
 .env
@@ -16,8 +19,14 @@ src-tauri/gen/
 .vscode/
 
 # Local workflow artifacts
-HANDOFF/
-Fix_AND_AddFunction.md
+/AGENTS.md
+/HANDOFF.md
+/docs/TASK.md
+/docs/UIUX改善案.md
+/user_task.md
+/修正_追加機能案.md
+/.impeccable/*
+!/.impeccable/design.json
 
 # Windows-local files
 *.lnk
