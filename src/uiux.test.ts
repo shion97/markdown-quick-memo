@@ -4,6 +4,7 @@ import type { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MarkdownQuickMemoApplication } from "./app";
 import { backend } from "./bridge/tauri";
+import { readFileSync } from "node:fs";
 
 const dialogs = vi.hoisted(() => ({ ask: vi.fn(), message: vi.fn(), save: vi.fn(), open: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => dialogs);
@@ -39,6 +40,64 @@ afterEach(() => {
 });
 
 describe("UI/UX改善", () => {
+  it("エディターのキャレットの色はライトテーマで黒、ダークテーマで白になる", () => {
+    const styles = readFileSync("src/styles.css", "utf8");
+    const cursorRule = styles.match(/\.cm-editor \.cm-cursor\s*\{([^}]*)\}/)?.[1];
+    expect(cursorRule).toContain("border-left-color: light-dark(black, white)");
+  });
+
+  it("上部操作は説明付きのアイコンのみで、最大化は重なる四角形を使う", () => {
+    const { root, button } = setup("本文", "C:\\memo.md");
+    for (const action of ["toggle-tabs", "toggle-outline", "preview", "more"]) {
+      expect(button(action).textContent).toBe("");
+      expect(button(action).querySelector("svg")).not.toBeNull();
+      expect(button(action).getAttribute("aria-label")).toBeTruthy();
+    }
+    expect(root.querySelector("#save-status svg")).not.toBeNull();
+    expect(root.querySelector("#save-status .visually-hidden")?.textContent).toBe("保存済み");
+    expect(button("window-maximize").querySelector("rect")).not.toBeNull();
+    expect(button("window-maximize").querySelector("path")).not.toBeNull();
+    const styles = readFileSync("src/styles.css", "utf8");
+    expect(styles).toContain(".tabs-panel h2,\n.outline-panel h2");
+    expect(styles).toContain("--icon-hover: #e5e5e5;");
+  });
+
+  it.each(["tabs", "outline"] as const)("%sの境界ドラッグは独立した幅・上下限・終了を守る", (panel) => {
+    const { root } = setup("# 見出し\n本文");
+    const workspace = root.querySelector<HTMLElement>("#workspace")!;
+    const handle = root.querySelector<HTMLElement>(`#${panel} .panel-resize-handle`)!;
+    const capture = vi.fn();
+    Object.assign(handle, { setPointerCapture: capture, hasPointerCapture: () => true, releasePointerCapture: vi.fn() });
+    const pointer = (type: string, clientX: number, pointerId = 1, button = 0) => {
+      const event = new MouseEvent(type, { clientX, button, bubbles: true, cancelable: true });
+      Object.defineProperty(event, "pointerId", { value: pointerId });
+      handle.dispatchEvent(event);
+    };
+    const direction = panel === "tabs" ? 1 : -1;
+    pointer("pointerdown", 500, 1, 2);
+    expect(capture).not.toHaveBeenCalled();
+    pointer("pointerdown", 500);
+    pointer("pointermove", 500 + direction * 73, 2);
+    expect(workspace.style.getPropertyValue(`--${panel}-width`)).toBe("240px");
+    pointer("pointermove", 500 + direction * 73);
+    expect(workspace.style.getPropertyValue(`--${panel}-width`)).toBe("313px");
+    expect(workspace.style.getPropertyValue(`--${panel === "tabs" ? "outline" : "tabs"}-width`)).toBe("240px");
+    pointer("pointermove", 500 + direction * 1000);
+    expect(workspace.style.getPropertyValue(`--${panel}-width`)).toBe("480px");
+    pointer("pointermove", 500 - direction * 1000);
+    expect(workspace.style.getPropertyValue(`--${panel}-width`)).toBe("240px");
+    pointer("pointerup", 500);
+    pointer("pointermove", 500 + direction * 100);
+    expect(workspace.style.getPropertyValue(`--${panel}-width`)).toBe("240px");
+    for (const end of ["pointercancel", "lostpointercapture", "blur"]) {
+      pointer("pointerdown", 500);
+      if (end === "blur") window.dispatchEvent(new Event("blur"));
+      else pointer(end, 500);
+      pointer("pointermove", 500 + direction * 100);
+      expect(workspace.style.getPropertyValue(`--${panel}-width`)).toBe("240px");
+      expect(workspace.classList.contains("panel-resizing")).toBe(false);
+    }
+  });
   it("無題の初回保存と空文書の案内は原文・Undoへ混入しない", () => {
     const { root, view } = setup();
     expect(root.querySelector("#save-status")?.textContent).toContain("初回保存");
@@ -135,7 +194,7 @@ describe("UI/UX改善", () => {
     expect(document.activeElement).toBe(button("more"));
   });
 
-  it("メニューの編集操作もUndoでき、閲覧モードを文字で伝える", async () => {
+  it("メニューの編集操作もUndoでき、閲覧モードを読み上げ用ラベルで伝える", async () => {
     const { root, view, button } = setup("本文");
     view.dispatch({ selection: { anchor: 0, head: 2 } });
     button("more").click(); button("bold").click();
@@ -143,7 +202,8 @@ describe("UI/UX改善", () => {
     button("more").click(); button("undo").click();
     expect(view.state.doc.toString()).toBe("本文");
     button("preview").click();
-    expect(button("preview").textContent).toContain("閲覧");
+    expect(button("preview").getAttribute("aria-pressed")).toBe("true");
+    expect(button("preview").getAttribute("aria-label")).toBe("編集モードに切り替える");
     button("more").click();
     expect(button("bold").disabled).toBe(true);
     expect(root.querySelector("#navigation-status")?.textContent).toBe("");

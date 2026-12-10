@@ -19,6 +19,8 @@ function Invoke-Checked {
 
 Push-Location $ProjectRoot
 try {
+    Invoke-Checked "Design validator tests" { node --test scripts/check-design.node-test.mjs }
+    Invoke-Checked "Design documents" { node scripts/check-design.mjs }
     Invoke-Checked "TypeScript tests" { pnpm test }
     Invoke-Checked "TypeScript lint" { pnpm lint }
     Invoke-Checked "TypeScript build" { pnpm build }

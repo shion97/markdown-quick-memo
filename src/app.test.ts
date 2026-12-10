@@ -306,7 +306,7 @@ describe("MarkdownQuickMemoApplication", () => {
       ".icon-button,\n.window-control {\n  border-color: transparent;",
     );
     expect(styles).toContain(
-      '.icon-button[aria-expanded="true"] {\n  border-color: var(--border-strong);',
+      '.icon-button[aria-expanded="true"] {\n  border-color: transparent;',
     );
 
     const menuActions = Array.from(

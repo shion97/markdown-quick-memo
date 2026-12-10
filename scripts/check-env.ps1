@@ -21,12 +21,14 @@ function Get-ToolVersion {
         return $null
     }
 
-    $Version = (& $Name --version 2>&1 | Select-Object -First 1).ToString().Trim()
-    if ($LASTEXITCODE -ne 0) {
+    $VersionOutput = & $Name --version 2>&1
+    $VersionExitCode = $LASTEXITCODE
+    if ($VersionExitCode -ne 0) {
         Add-Failure "$Name --version failed."
         return $null
     }
 
+    $Version = ($VersionOutput | Select-Object -First 1).ToString().Trim()
     Write-Host "[ OK ] $Name $Version"
     return $Version
 }

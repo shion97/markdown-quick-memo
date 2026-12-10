@@ -2,6 +2,7 @@ mod clipboard;
 mod commands;
 mod document;
 mod external_links;
+mod file_tree;
 mod launcher_protocol;
 mod lifecycle;
 mod pdf;
@@ -85,6 +86,9 @@ pub fn run() {
             commands::open_document,
             commands::save_document,
             commands::rename_document,
+            file_tree::list_tree_directory,
+            file_tree::create_tree_entry,
+            file_tree::delete_tree_entry,
             commands::reveal_document,
             commands::local_image_data,
             commands::hide_window,
@@ -109,23 +113,23 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if let WindowEvent::Destroyed = event {
-                if let Ok(mut workspace) = window.state::<AppState>().workspace.lock() {
-                    workspace.ready_windows.remove(window.label());
-                    if workspace.last_window == window.label() {
-                        workspace.last_window = workspace
-                            .ready_windows
-                            .iter()
-                            .next()
-                            .cloned()
-                            .unwrap_or_default();
-                    }
+            if let WindowEvent::Destroyed = event
+                && let Ok(mut workspace) = window.state::<AppState>().workspace.lock()
+            {
+                workspace.ready_windows.remove(window.label());
+                if workspace.last_window == window.label() {
+                    workspace.last_window = workspace
+                        .ready_windows
+                        .iter()
+                        .next()
+                        .cloned()
+                        .unwrap_or_default();
                 }
             }
-            if let WindowEvent::Focused(true) = event {
-                if let Ok(mut workspace) = window.state::<AppState>().workspace.lock() {
-                    workspace.last_window = window.label().into();
-                }
+            if let WindowEvent::Focused(true) = event
+                && let Ok(mut workspace) = window.state::<AppState>().workspace.lock()
+            {
+                workspace.last_window = window.label().into();
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<AppState>();

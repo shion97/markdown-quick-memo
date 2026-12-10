@@ -6,6 +6,24 @@ export interface DocumentPayload {
   content: string;
 }
 
+export interface TreeEntry {
+  name: string;
+  path: string;
+  directory: boolean;
+  children?: TreeEntry[];
+}
+
+export interface FileTreeSession {
+  roots: string[];
+  excluded: string[];
+  createdDirectories?: string[];
+}
+
+export interface ExistingDocument {
+  documentId: string;
+  windowLabel: string;
+}
+
 export interface HotkeyStatus {
   shortcut: string;
   registered: boolean;
@@ -24,11 +42,13 @@ export interface BootstrapPayload {
 export interface SessionTab {
   path: string;
   preview: boolean;
+  workspace?: boolean;
 }
 
 export interface WindowSession {
   tabs: SessionTab[];
-  activeTab: number;
+  activeTab: number | null;
+  fileTree?: FileTreeSession;
 }
 
 export interface SaveResult {
@@ -68,12 +88,12 @@ export const backend = {
   registerDocument: (documentId: string): Promise<void> => invoke("register_document", { documentId }),
   clearDocument: (documentId: string): Promise<void> => invoke("clear_document", { documentId }),
   releaseDocument: (documentId: string): Promise<void> => invoke("release_document", { documentId }),
-  focusExisting: (path: string): Promise<boolean> => invoke("focus_existing", { path }),
+  focusExisting: (path: string): Promise<ExistingDocument | null> => invoke("focus_existing", { path }),
   exitResponse: (accepted: boolean, sessionSnapshot: WindowSession | null = null): Promise<void> =>
     invoke("exit_response", { accepted, sessionSnapshot }),
   dragTab: (): Promise<TabDragResult> => invoke("drag_tab"),
   transferTab: (documentId: string, snapshot: unknown, target: string | null, x: number, y: number, index: number): Promise<TabTransfer> =>
-    invoke("transfer_tab", { documentId, snapshot, target, x, y, index }),
+    invoke("transfer_tab", { documentId, snapshot, target, position: { x, y }, index }),
   transferStatus: (documentId: string): Promise<"pending" | "accepted" | "cancelled"> => invoke("transfer_status", { documentId }),
   cancelTransfer: (documentId: string): Promise<void> => invoke("cancel_transfer", { documentId }),
   pendingTransfer: (): Promise<TabTransfer | null> => invoke("pending_transfer"),
@@ -83,6 +103,12 @@ export const backend = {
   frontendReady: (): Promise<void> => invoke("frontend_ready"),
   openDocument: (path: string, documentId: string): Promise<DocumentPayload> =>
     invoke("open_document", { path, documentId }),
+  listTreeDirectory: (path: string, createdDirectories: string[]): Promise<TreeEntry[]> =>
+    invoke("list_tree_directory", { path, createdDirectories }),
+  createTreeEntry: (parent: string, name: string, directory: boolean): Promise<string> =>
+    invoke("create_tree_entry", { parent, name, directory }),
+  deleteTreeEntry: (path: string): Promise<boolean> =>
+    invoke("delete_tree_entry", { path }),
   saveDocument: (
     content: string,
     revision: number,
