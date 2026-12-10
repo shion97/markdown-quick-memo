@@ -36,6 +36,7 @@ import { RevisionTracker } from "./editor/revision";
 import { markdownTargetAt } from "./editor/links";
 import { FileTree } from "./file-tree";
 import { CommandPalette, type PaletteCommand } from "./command-palette";
+import { bindMathGuide } from "./math-guide";
 
 const DEFAULT_TITLE = "Markdown Quick Memo";
 const THEME_STORAGE_KEY = "markdown-quick-memo:theme";
@@ -56,6 +57,8 @@ const DOCUMENT_SHORTCUTS = new Set(["l", "m", "s", "r", "e", "p", "x", "b", "i",
 const NEW_FILE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V4h9l5 5v11H5Zm9-16v5h5m-7 3v5m-2.5-2.5h5"/></svg>';
 const OPEN_FOLDER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5h7l2 2h8v3M3 19l4-9h15l-4 9H3Z"/></svg>';
 const NEW_FOLDER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5h7l2 2h9v13H3V7Zm9 4v6m-3-3h6"/></svg>';
+const CLOSE_ICON = '<svg class="window-control-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="m4 4 12 12M16 4 4 16" /></svg>';
+const CLOSE_DIALOG = `<form method="dialog"><button class="icon-button dialog-dismiss" type="submit" aria-label="閉じる" title="閉じる">${CLOSE_ICON}</button></form>`;
 
 function fileName(path: string | null): string {
   if (!path) {
@@ -146,6 +149,7 @@ export class MarkdownQuickMemoApplication {
   private readonly imageElement: HTMLImageElement;
   private readonly settingsDialog: HTMLDialogElement;
   private readonly commandPalette: CommandPalette;
+  private readonly showMathGuide: () => void;
   private readonly hotkeyInput: HTMLInputElement;
   private readonly hotkeyStatus: HTMLElement;
   private suppressChanges = false;
@@ -174,6 +178,7 @@ export class MarkdownQuickMemoApplication {
     this.imageElement = this.requiredImage("#preview-image");
     this.settingsDialog = this.requiredDialog("#settings-dialog");
     this.commandPalette = new CommandPalette(this.requiredDialog("#command-palette"), (action) => { void this.runAction(action); });
+    this.showMathGuide = bindMathGuide(this.requiredDialog("#math-guide"));
     this.hotkeyInput = this.requiredInput("#hotkey-input");
     this.hotkeyStatus = this.required("#hotkey-status");
     this.createTab();
@@ -652,13 +657,13 @@ export class MarkdownQuickMemoApplication {
             <div class="window-controls" aria-label="ウィンドウ操作">
               <button data-action="window-minimize" class="window-control" aria-label="最小化"><svg class="window-control-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M3 10h14" /></svg></button>
               <button data-action="window-maximize" class="window-control" aria-label="最大化または元のサイズに戻す"><svg class="window-control-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M7 3.5h8.5a1 1 0 0 1 1 1V13"/><rect x="3.5" y="6.5" width="10" height="10" rx="1"/></svg></button>
-              <button data-action="window-close" class="window-control window-close" aria-label="閉じる"><svg class="window-control-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="m4 4 12 12M16 4 4 16" /></svg></button>
+              <button data-action="window-close" class="window-control window-close" aria-label="閉じる">${CLOSE_ICON}</button>
             </div>
           </div>
           <div id="more-menu" class="popover" aria-label="アプリの操作" hidden>
             <div id="command-menu" data-menu-page="commands">
               <button data-action="shortcuts"><span>ショートカット</span></button>
-              <button data-action="math-help"><span>数式入力補助</span></button>
+              <button data-action="math-help" aria-haspopup="dialog"><span>数式入力補助</span></button>
               <button data-action="settings"><span>設定</span></button>
               <button data-action="exit"><span>完全に終了</span><kbd aria-hidden="true">Alt+F4</kbd></button>
             </div>
@@ -686,36 +691,6 @@ export class MarkdownQuickMemoApplication {
                 ["閲覧 / 編集モード", "Ctrl+M"], ["半透明表示", "Ctrl+H"],
                 ["待機状態へ戻す", "Ctrl+Q"], ["完全に終了", "Alt+F4"],
               ].map(([label, shortcut]) => `<div class="shortcut-row"><span>${label}</span><kbd>${shortcut}</kbd></div>`).join("")}
-            </section>
-            <section id="math-guide" class="menu-reference" data-menu-page="math-help" aria-labelledby="math-guide-heading" hidden>
-              <button data-action="commands"><span>メニューに戻る</span></button>
-              <h2 id="math-guide-heading">数式入力補助</h2>
-              <ul class="math-guide-keys">
-                <li>略語を展開 <kbd>Tab</kbd></li>
-                <li>入力欄を移動 <kbd>Tab</kbd> / <kbd>Shift+Tab</kbd></li>
-                <li>行列に列・行を追加 <kbd>Tab</kbd> / <kbd>Enter</kbd></li>
-                <li>行列を抜ける <kbd>Shift+Enter</kbd></li>
-                <li>入力欄がなければ閉じ括弧や式の外へ <kbd>Shift+Tab</kbd></li>
-                <li>空の数式を削除 <kbd>Backspace</kbd></li>
-              </ul>
-              <table class="math-guide-table">
-                <caption>よく使う略語</caption>
-                <thead><tr><th scope="col">略語</th><th scope="col">展開結果</th></tr></thead>
-                <tbody>
-                  ${[
-                    ["mk", "インライン数式"], ["dm（行末）", "独立数式"],
-                    ["@a / @b / @g / @t", "α / β / γ / θ"],
-                    ["sq / //", "平方根 / 分数"], ["x34 / sr / cb", "x の添字 34 / 2 乗 / 3 乗"],
-                    ["dint / lim", "定積分 / 極限"], ["rm / bf / cal", "立体 / 太字 / カリグラフィー"],
-                    ["pmat / bmat", "丸括弧 / 角括弧付きの行列"], ["cases", "場合分け"],
-                  ].map(([trigger, expansion]) => `<tr><th scope="row"><code>${trigger}</code></th><td>${expansion}</td></tr>`).join("")}
-                </tbody>
-              </table>
-              <h3>数式内で範囲を選んで押す</h3>
-              <ul class="math-guide-keys">
-                <li><kbd>S</kbd> 平方根、<kbd>U</kbd> / <kbd>O</kbd> 下・上ブレース</li>
-                <li><kbd>B</kbd> 下付き注記、<kbd>C</kbd> 取り消し線、<kbd>K</kbd> 値付き取り消し線</li>
-              </ul>
             </section>
           </div>
         </header>
@@ -812,13 +787,41 @@ export class MarkdownQuickMemoApplication {
       <dialog id="command-palette" class="command-palette" aria-labelledby="command-palette-heading">
         <header>
           <h2 id="command-palette-heading">コマンドパレット</h2>
-          <form method="dialog"><button>閉じる</button></form>
+          ${CLOSE_DIALOG}
         </header>
         <input id="command-query" type="text" autocomplete="off" aria-label="操作を検索"
           role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="command-results"
           placeholder="操作名やショートカットを入力" />
         <ul id="command-results" role="listbox" aria-label="検索結果"></ul>
         <p id="command-empty" role="status" hidden>該当する操作はありません。</p>
+      </dialog>
+      <dialog id="math-guide" class="math-guide-dialog" aria-labelledby="math-guide-heading">
+        <div class="math-guide-layout">
+          <header>
+            <h2 id="math-guide-heading">数式入力補助</h2>
+            ${CLOSE_DIALOG}
+          </header>
+          <input id="math-guide-search" type="search" autocomplete="off" aria-label="略語や展開結果を検索"
+            placeholder="略語や展開結果を検索" />
+          <details>
+            <summary>操作キー</summary>
+            <ul class="math-guide-keys">
+              <li>略語を展開 <kbd>Tab</kbd></li>
+              <li>入力欄を移動 <kbd>Tab</kbd> / <kbd>Shift+Tab</kbd></li>
+              <li>行列に列・行を追加 <kbd>Tab</kbd> / <kbd>Enter</kbd></li>
+              <li>行列を抜ける <kbd>Shift+Enter</kbd></li>
+              <li>入力欄がなければ閉じ括弧や式の外へ <kbd>Shift+Tab</kbd></li>
+              <li>空の数式を削除 <kbd>Backspace</kbd></li>
+            </ul>
+          </details>
+          <div class="math-guide-results" tabindex="0" role="region" aria-label="略語一覧">
+            <table class="math-guide-table" aria-label="略語の対応表">
+              <thead><tr><th scope="col">略語・入力例</th><th scope="col">展開結果</th><th scope="col">展開方法</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p class="math-guide-status" role="status"></p>
+        </div>
       </dialog>
     `;
   }
@@ -934,14 +937,15 @@ export class MarkdownQuickMemoApplication {
     if (this.operationPending || this.exitLocked) return;
     if (!this.activeTab && DOCUMENT_ACTIONS.has(action)) return;
     if (this.activeTab?.editor.state.readOnly && EDIT_ACTIONS.has(action)) return;
-    if (action === "shortcuts" || action === "math-help" || action === "commands") {
+    if (action === "shortcuts" || action === "commands") {
       this.showMenuPage(action);
       this.menuButtons()[0]?.focus();
       return;
     }
     if (action !== "more" && !this.required("#more-menu").hidden) {
-      this.hideMoreMenu(action === "settings");
-      if (action !== "settings") this.focusEditor();
+      const opensDialog = action === "settings" || action === "math-help";
+      this.hideMoreMenu(opensDialog);
+      if (!opensDialog) this.focusEditor();
     }
     const actions: Record<string, () => void | Promise<void>> = {
       new: () => this.performOperation(() => this.newDocument()),
@@ -966,6 +970,7 @@ export class MarkdownQuickMemoApplication {
       opacity: () => this.toggleOpacity(),
       hide: () => backend.hideWindow(),
       settings: () => this.showSettings(),
+      "math-help": this.showMathGuide,
       "apply-hotkey": () => this.applyHotkey(),
       "toggle-tabs": () => this.togglePanel("tabs"),
       "toggle-outline": () => this.togglePanel("outline"),
@@ -2083,7 +2088,7 @@ export class MarkdownQuickMemoApplication {
     return Array.from(this.required("#more-menu > [data-menu-page]:not([hidden])").querySelectorAll<HTMLButtonElement>("button"));
   }
 
-  private showMenuPage(page: "commands" | "shortcuts" | "math-help"): void {
+  private showMenuPage(page: "commands" | "shortcuts"): void {
     const menu = this.required("#more-menu");
     for (const panel of menu.querySelectorAll<HTMLElement>("[data-menu-page]")) {
       panel.hidden = panel.dataset.menuPage !== page;
