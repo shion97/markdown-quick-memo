@@ -4,6 +4,7 @@ import { undo } from "@codemirror/commands";
 import { EditorView, runScopeHandlers } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEditor } from "./editor";
+import { renderMath } from "./math";
 
 const views: EditorView[] = [];
 
@@ -137,6 +138,17 @@ describe("数式入力支援", () => {
     view.dispatch({ selection: { anchor: from, head: from + 3 } });
     type(view, "S");
     expect(view.state.doc.toString()).toBe("例 \n$$\n\\sqrt{x+1}\n$$");
+  });
+
+  it("選択した数式にKで値付き取り消し線を付け、入力した値を描画できる", () => {
+    const view = open("$x$", 1, 2);
+    type(view, "K");
+    type(view, "0");
+    expect(view.state.doc.toString()).toBe("$\\cancelto{0}{x}$");
+    const rendered = document.createElement("div");
+    rendered.innerHTML = renderMath(view.state.sliceDoc(1, view.state.doc.length - 1), false);
+    expect(rendered.querySelector('menclose[notation="updiagonalstrike"] mi')?.textContent).toBe("x");
+    expect(rendered.querySelector("mover mn")?.textContent).toBe("0");
   });
 
   it.each(["`$@a$`", "~~~tex\n$@a$\n~~~", "[link](https://example.test/$@a$)"])(

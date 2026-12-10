@@ -143,7 +143,10 @@ export function renderMath(expression: string, display: boolean): string {
     strict: "warn",
     maxExpand: MAX_KATEX_EXPANSIONS,
     maxSize: MAX_KATEX_SIZE,
-    macros: { "\\eqalign": "\\begin{aligned}#1\\end{aligned}" },
+    macros: {
+      "\\eqalign": "\\begin{aligned}#1\\end{aligned}",
+      "\\cancelto": "\\overset{\\to #1}{\\cancel{#2}}",
+    },
     output: "htmlAndMathml",
   });
   if (renderedMathCache.size >= MAX_CACHE_ENTRIES) {
