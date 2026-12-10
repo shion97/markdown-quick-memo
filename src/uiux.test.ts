@@ -36,6 +36,8 @@ afterEach(() => {
     tab.editor.destroy();
   }
   document.body.replaceChildren();
+  window.localStorage.removeItem("markdown-quick-memo:theme");
+  delete document.documentElement.dataset.theme;
   vi.useRealTimers(); vi.restoreAllMocks(); vi.clearAllMocks();
 });
 
@@ -98,8 +100,12 @@ describe("UI/UX改善", () => {
       expect(workspace.classList.contains("panel-resizing")).toBe(false);
     }
   });
-  it("無題の初回保存と空文書の案内は原文・Undoへ混入しない", () => {
-    const { root, view } = setup();
+  it("ワークスペース・目次・空文書の補足文を省き、空文書の案内は原文に含めない", () => {
+    const { root, view, button } = setup();
+    button("toggle-outline").click();
+    expect(root.querySelector("#outline-list")?.textContent).toBe("");
+    expect(root.querySelector("#files")?.textContent).not.toContain("フォルダを開くと Markdown ファイルを表示します。");
+    expect(root.querySelector("#empty-hint")?.textContent).toBe("ここから書き始める");
     expect(root.querySelector("#save-status")?.textContent).toContain("初回保存");
     expect(root.querySelector<HTMLElement>("#empty-hint")?.hidden).toBe(false);
     view.dispatch({ changes: { from: 0, insert: "メモ" }, userEvent: "input" });
@@ -178,35 +184,74 @@ describe("UI/UX改善", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
   });
 
-  it("メニューは実行と説明を分け、矢印操作とEscapeのフォーカス復帰に対応する", () => {
+  it("三点メニューでショートカット・数式入力補助を開ける", () => {
     const { root, button } = setup("本文");
     button("more").click();
-    const first = root.querySelector<HTMLButtonElement>("#command-menu button")!;
-    expect(document.activeElement).toBe(first);
-    key(first, "ArrowDown");
-    expect(document.activeElement).not.toBe(first);
+    expect(Array.from(root.querySelectorAll("#command-menu button span"), label => label.textContent))
+      .toEqual(["ショートカット", "数式入力補助", "設定", "完全に終了"]);
+    expect(document.activeElement).toBe(button("shortcuts"));
+    key(button("shortcuts"), "ArrowDown");
+    expect(document.activeElement).toBe(button("math-help"));
     button("shortcuts").click();
     expect(root.querySelector<HTMLElement>("#command-menu")?.hidden).toBe(true);
     expect(root.querySelector<HTMLElement>("#shortcut-list")?.hidden).toBe(false);
     expect(root.querySelector("#shortcut-list .shortcut-row button")).toBeNull();
+    root.querySelector<HTMLButtonElement>("#shortcut-list [data-action='commands']")!.click();
+    expect(root.querySelector<HTMLElement>("#command-menu")?.hidden).toBe(false);
+    button("math-help").click();
+    const guide = root.querySelector<HTMLElement>("#math-guide")!;
+    expect(guide.hidden).toBe(false);
+    for (const example of ["mk", "dm", "@a", "//", "pmat", "Shift+Tab", "Backspace"]) {
+      expect(guide.textContent).toContain(example);
+    }
     key(document.activeElement as HTMLElement, "Escape");
     expect(root.querySelector<HTMLElement>("#more-menu")?.hidden).toBe(true);
     expect(document.activeElement).toBe(button("more"));
   });
 
-  it("メニューの編集操作もUndoでき、閲覧モードを読み上げ用ラベルで伝える", async () => {
+  it("ショートカットの編集操作をUndoでき、閲覧モードを読み上げ用ラベルで伝える", () => {
     const { root, view, button } = setup("本文");
     view.dispatch({ selection: { anchor: 0, head: 2 } });
-    button("more").click(); button("bold").click();
+    key(view.contentDOM, "b", true);
     expect(view.state.doc.toString()).toBe("**本文**");
-    button("more").click(); button("undo").click();
+    undo(view);
     expect(view.state.doc.toString()).toBe("本文");
     button("preview").click();
     expect(button("preview").getAttribute("aria-pressed")).toBe("true");
     expect(button("preview").getAttribute("aria-label")).toBe("編集モードに切り替える");
-    button("more").click();
-    expect(button("bold").disabled).toBe(true);
+    key(view.contentDOM, "b", true);
+    expect(view.state.doc.toString()).toBe("本文");
     expect(root.querySelector("#navigation-status")?.textContent).toBe("");
-    await Promise.resolve();
+  });
+
+  it("設定でホットキーを変更でき、選んだテーマをすぐ適用して記憶する", async () => {
+    const status = { shortcut: "Ctrl+Alt+M", registered: true, lastTriggeredAtMs: null, error: null };
+    vi.spyOn(backend, "hotkeyStatus").mockResolvedValue(status);
+    const updateHotkey = vi.spyOn(backend, "updateHotkey").mockResolvedValue({ ...status, shortcut: "Ctrl+Alt+J" });
+    const { root, button } = setup();
+    const dialog = root.querySelector<HTMLDialogElement>("#settings-dialog")!;
+    Object.assign(dialog, { showModal: () => { dialog.open = true; } });
+    button("more").click();
+    button("settings").click();
+    await vi.waitFor(() => expect(dialog.open).toBe(true));
+    const hotkey = dialog.querySelector<HTMLInputElement>("#hotkey-input")!;
+    expect(hotkey.value).toBe("Ctrl+Alt+M");
+    hotkey.value = "Ctrl+Alt+J";
+    hotkey.form!.requestSubmit();
+    expect(updateHotkey).toHaveBeenCalledWith("Ctrl+Alt+J");
+    await vi.waitFor(() => expect(root.querySelector("#app-hotkey-shortcut")?.textContent).toBe("Ctrl+Alt+J"));
+
+    const theme = dialog.querySelector<HTMLSelectElement>("#theme-select")!;
+    expect(hotkey.compareDocumentPosition(theme) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(Array.from(theme.options, option => option.text)).toEqual(["ホワイト", "ダーク"]);
+    for (const choice of ["dark", "light"]) {
+      theme.value = choice;
+      theme.dispatchEvent(new Event("change", { bubbles: true }));
+      expect(document.documentElement.dataset.theme).toBe(choice);
+      delete document.documentElement.dataset.theme;
+      const restored = setup();
+      expect(document.documentElement.dataset.theme).toBe(choice);
+      expect(restored.root.querySelector<HTMLSelectElement>("#theme-select")?.value).toBe(choice);
+    }
   });
 });

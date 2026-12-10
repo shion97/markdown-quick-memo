@@ -34,6 +34,7 @@ export default [
         HTMLInputElement: "readonly",
         HTMLImageElement: "readonly",
         HTMLLIElement: "readonly",
+        HTMLSelectElement: "readonly",
         HTMLUListElement: "readonly",
         KeyboardEvent: "readonly",
         MouseEvent: "readonly",

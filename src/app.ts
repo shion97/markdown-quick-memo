@@ -1,6 +1,4 @@
 import type { EditorView } from "@codemirror/view";
-import { undo, redo } from "@codemirror/commands";
-import { openSearchPanel } from "@codemirror/search";
 import { insertMarkdownTable } from "./editor/table-editing";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
@@ -37,6 +35,7 @@ import { markdownTargetAt } from "./editor/links";
 import { FileTree } from "./file-tree";
 
 const DEFAULT_TITLE = "Markdown Quick Memo";
+const THEME_STORAGE_KEY = "markdown-quick-memo:theme";
 const OUTLINE_MIN_WIDTH = 240;
 const OUTLINE_MAX_WIDTH = 480;
 const OUTLINE_WIDTH_STEP = 40;
@@ -45,11 +44,7 @@ const MIN_EDITOR_WIDTH = 560;
 const MIN_TABS_SECTION_HEIGHT = 44;
 const MIN_FILE_TREE_HEIGHT = 115;
 const SIDEBAR_RESIZE_STEP = 16;
-const EDIT_ACTIONS = new Set(["undo", "redo", "insert-table", "bold", "italic", "strike"]);
-const DOCUMENT_ACTIONS = new Set([
-  ...EDIT_ACTIONS, "close-tab", "save", "save-as", "retry-save", "search", "rename",
-  "reveal", "export-pdf", "preview", "toggle-outline",
-]);
+const DOCUMENT_ACTIONS = new Set(["retry-save", "preview", "toggle-outline"]);
 const DOCUMENT_SHORTCUTS = new Set(["l", "m", "s", "r", "e", "p", "x", "b", "i", "t"]);
 const NEW_FILE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V4h9l5 5v11H5Zm9-16v5h5m-7 3v5m-2.5-2.5h5"/></svg>';
 const OPEN_FOLDER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5h7l2 2h8v3M3 19l4-9h15l-4 9H3Z"/></svg>';
@@ -652,49 +647,15 @@ export class MarkdownQuickMemoApplication {
             </div>
           </div>
           <div id="more-menu" class="popover" aria-label="アプリの操作" hidden>
-            <div id="command-menu">
-            <div class="menu-scroll">
-            <section class="popover-group" aria-labelledby="shortcut-file-heading">
-              <h2 id="shortcut-file-heading">ファイル</h2>
-              <button data-action="new"><span>新規</span><kbd>Ctrl+N</kbd></button>
-              <button data-action="open"><span>開く</span><kbd>Ctrl+O</kbd></button>
-              <button data-action="new-tab"><span>新しいタブで新規</span><kbd>Ctrl+Shift+N</kbd></button>
-              <button data-action="open-tab"><span>新しいタブで開く</span><kbd>Ctrl+Shift+O</kbd></button>
-              <button data-action="close-tab"><span>タブを閉じる</span><kbd>Ctrl+D</kbd></button>
-              <button data-action="save"><span>保存</span><kbd>Ctrl+S</kbd></button>
-              <button data-action="save-as"><span>名前を付けて保存</span><kbd>Ctrl+Shift+S</kbd></button>
-              <button data-action="rename"><span>ファイル名を変更</span><kbd>Ctrl+R</kbd></button>
-              <button data-action="reveal"><span>保存先を開く</span><kbd>Ctrl+E</kbd></button>
-              <button data-action="export-pdf"><span>PDFへ書き出す</span><kbd>Ctrl+P</kbd></button>
-            </section>
-            <section class="popover-group" aria-labelledby="shortcut-edit-heading">
-              <h2 id="shortcut-edit-heading">編集</h2>
-              <button data-action="undo" data-edit-command><span>元に戻す</span><kbd>Ctrl+Z</kbd></button>
-              <button data-action="redo" data-edit-command><span>やり直す</span><kbd>Ctrl+Y</kbd></button>
-              <button data-action="search"><span>検索</span><kbd>Ctrl+F</kbd></button>
-              <button data-action="insert-table" data-edit-command><span>表を挿入</span><kbd>Ctrl+T</kbd></button>
-              <button data-action="bold" data-edit-command><span>太字</span><kbd>Ctrl+B</kbd></button>
-              <button data-action="italic" data-edit-command><span>斜体</span><kbd>Ctrl+I</kbd></button>
-              <button data-action="strike" data-edit-command><span>取り消し線</span><kbd>Ctrl+X</kbd></button>
-            </section>
-            <section class="popover-group" aria-labelledby="shortcut-window-heading">
-              <h2 id="shortcut-window-heading">表示</h2>
-              <button data-action="preview"><span>閲覧 / 編集モード</span><kbd>Ctrl+M</kbd></button>
-              <button data-action="toggle-tabs"><span>タブを開く / 閉じる</span></button>
-              <button data-action="toggle-outline"><span>目次を開く / 閉じる</span></button>
-              <button data-action="opacity"><span>半透明表示</span><kbd>Ctrl+H</kbd></button>
-              <button data-action="hide"><span>待機状態へ戻す</span><kbd>Ctrl+Q</kbd></button>
-            </section>
+            <div id="command-menu" data-menu-page="commands">
+              <button data-action="shortcuts"><span>ショートカット</span></button>
+              <button data-action="math-help"><span>数式入力補助</span></button>
+              <button data-action="settings"><span>設定</span></button>
+              <button data-action="exit"><span>完全に終了</span><kbd aria-hidden="true">Alt+F4</kbd></button>
             </div>
-            <div class="menu-footer">
-              <button data-action="shortcuts"><span>ショートカット一覧</span></button>
-              <button data-action="settings"><span>ホットキー設定</span></button>
-              <button data-action="exit"><span>完全に終了</span><kbd>Alt+F4</kbd></button>
-            </div>
-            </div>
-            <div id="shortcut-list" hidden>
-              <button data-action="commands"><span>操作メニューへ戻る</span></button>
-              <h2>ショートカット一覧</h2>
+            <section id="shortcut-list" class="menu-reference" data-menu-page="shortcuts" aria-labelledby="shortcuts-heading" hidden>
+              <button data-action="commands"><span>メニューに戻る</span></button>
+              <h2 id="shortcuts-heading">ショートカット</h2>
               <div class="shortcut-row"><span>アプリを表示</span><kbd id="app-hotkey-shortcut">Ctrl+Alt+M</kbd></div>
               ${[
                 ["新規 / 開く", "Ctrl+N / Ctrl+O"],
@@ -715,7 +676,21 @@ export class MarkdownQuickMemoApplication {
                 ["閲覧 / 編集モード", "Ctrl+M"], ["半透明表示", "Ctrl+H"],
                 ["待機状態へ戻す", "Ctrl+Q"], ["完全に終了", "Alt+F4"],
               ].map(([label, shortcut]) => `<div class="shortcut-row"><span>${label}</span><kbd>${shortcut}</kbd></div>`).join("")}
-            </div>
+            </section>
+            <section id="math-guide" class="menu-reference" data-menu-page="math-help" aria-labelledby="math-guide-heading" hidden>
+              <button data-action="commands"><span>メニューに戻る</span></button>
+              <h2 id="math-guide-heading">数式入力補助</h2>
+              <h3>数式を始める</h3>
+              <p><code>mk</code> + <kbd>Tab</kbd> でインライン数式、行末の <code>dm</code> + <kbd>Tab</kbd> で独立数式を挿入します。</p>
+              <h3>略語を展開する</h3>
+              <p>数式内で略語の後に <kbd>Tab</kbd> を押します。<code>@a</code> は α、<code>sq</code> は平方根、<code>//</code> は分数、<code>x34</code> は添字付きの x、<code>dint</code> は定積分、<code>pmat</code> は丸括弧付き行列に展開します。</p>
+              <h3>入力欄や行列を移動する</h3>
+              <p><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd> で入力欄を移動します。行列では <kbd>Tab</kbd> で列、<kbd>Enter</kbd> で行を追加し、<kbd>Shift+Enter</kbd> で行列を抜けます。入力欄がないときは <kbd>Shift+Tab</kbd> で閉じ括弧の後ろや数式の外へ進みます。</p>
+              <h3>選択範囲を囲む</h3>
+              <p>数式内で範囲を選択し、<kbd>S</kbd> で平方根、<kbd>U</kbd> / <kbd>O</kbd> で下／上のブレース、<kbd>B</kbd> で下付き注記、<kbd>C</kbd> / <kbd>K</kbd> で取り消し線／値付き取り消し線を付けます。</p>
+              <h3>括弧と区切りを編集する</h3>
+              <p>対応する括弧は同じ色で表示され、キャレットに隣接する組が強調されます。空の数式内で <kbd>Backspace</kbd> を押すと両側の区切りを削除します。</p>
+            </section>
           </div>
         </header>
         <div id="save-error" class="save-error" role="alert" hidden><span id="save-error-message"></span><button data-action="retry-save">再試行</button></div>
@@ -750,7 +725,6 @@ export class MarkdownQuickMemoApplication {
               <p id="file-tree-notice" class="file-tree-notice" role="status"></p>
               <div class="file-tree-scroll">
                 <ul id="file-tree"></ul>
-                <p class="file-tree-status file-tree-empty">フォルダを開くと Markdown ファイルを表示します。</p>
               </div>
               <div id="file-tree-menu" class="popover file-tree-menu" role="menu" aria-label="ファイルとフォルダの操作" hidden>
                 <button type="button" role="menuitem" data-tree-command="delete">削除</button>
@@ -759,9 +733,8 @@ export class MarkdownQuickMemoApplication {
             </section>
           </aside>
           <section id="editor" class="editor-host" aria-label="Markdown編集欄">
-            <div id="empty-hint" class="empty-hint"><p>ここから書き始める</p><span>そのまま入力できます。Ctrl+Oで開く · Ctrl+Sで初回保存</span></div>
-            <section id="no-document" class="no-document" aria-labelledby="no-document-title" hidden>
-              <h2 id="no-document-title">文書を開いていません</h2>
+            <div id="empty-hint" class="empty-hint"><p>ここから書き始める</p></div>
+            <section id="no-document" class="no-document" hidden>
               <div class="no-document-actions">
                 <button type="button" class="primary" data-action="new">新規作成</button>
                 <button type="button" data-action="open">ファイルを開く</button>
@@ -787,20 +760,28 @@ export class MarkdownQuickMemoApplication {
         <button class="dialog-close" data-action="close-image" aria-label="閉じる">×</button>
         <img id="preview-image" alt="Markdown画像プレビュー" />
       </dialog>
-      <dialog id="settings-dialog" class="settings-dialog">
-        <form method="dialog">
-          <h2>グローバルホットキー</h2>
-          <p>例: <code>Ctrl+Alt+M</code>。設定後、実際にキーを押して動作を確認してください。</p>
-          <label>
-            ホットキー
-            <input id="hotkey-input" autocomplete="off" />
-          </label>
-          <p id="hotkey-status" class="diagnostic"></p>
-          <div class="dialog-actions">
-            <button value="cancel">キャンセル</button>
-            <button type="button" class="primary" data-action="apply-hotkey">設定</button>
+      <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-heading">
+        <h2 id="settings-heading">設定</h2>
+        <div class="settings-fields">
+          <div class="settings-field">
+            <label for="hotkey-input">ホットキー</label>
+            <form id="hotkey-form" class="hotkey-controls">
+              <input id="hotkey-input" autocomplete="off" placeholder="Ctrl+Alt+M" />
+              <button type="submit" class="primary">適用</button>
+            </form>
+            <p id="hotkey-status" class="diagnostic" role="status"></p>
           </div>
-        </form>
+          <div class="settings-field">
+            <label for="theme-select">テーマ</label>
+            <select id="theme-select">
+              <option value="light">ホワイト</option>
+              <option value="dark">ダーク</option>
+            </select>
+          </div>
+        </div>
+        <div class="dialog-actions">
+          <form method="dialog"><button>閉じる</button></form>
+        </div>
       </dialog>
     `;
   }
@@ -809,6 +790,11 @@ export class MarkdownQuickMemoApplication {
     this.bindPanelResize("tabs");
     this.bindPanelResize("outline");
     this.bindSidebarDivider();
+    this.bindTheme();
+    this.required<HTMLFormElement>("#hotkey-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.runAction("apply-hotkey");
+    });
     this.root.addEventListener(
       "keydown",
       (event) => {
@@ -906,42 +892,21 @@ export class MarkdownQuickMemoApplication {
   private async runAction(action: string): Promise<void> {
     if (this.operationPending || this.exitLocked) return;
     if (!this.activeTab && DOCUMENT_ACTIONS.has(action)) return;
-    if (["shortcuts", "commands"].includes(action)) {
-      this.required("#command-menu").hidden = action === "shortcuts";
-      this.required("#shortcut-list").hidden = action === "commands";
+    if (action === "shortcuts" || action === "math-help" || action === "commands") {
+      this.showMenuPage(action);
       this.menuButtons()[0]?.focus();
       return;
     }
     if (action !== "more" && !this.required("#more-menu").hidden) {
-      this.hideMoreMenu();
-      this.focusEditor();
+      this.hideMoreMenu(action === "settings");
+      if (action !== "settings") this.focusEditor();
     }
-    if (this.activeTab?.editor.state.readOnly && EDIT_ACTIONS.has(action)) return;
     const actions: Record<string, () => void | Promise<void>> = {
       new: () => this.performOperation(() => this.newDocument()),
       open: () => this.performOperation(() => this.openDocument()),
       "new-tab": () => this.performOperation(() => this.newTab()),
-      "open-tab": () => this.performOperation(() => this.openDocument(true)),
-      "close-tab": () => this.performOperation(() => this.closeTab()),
-      save: async () => {
-        await this.saveDocument(false);
-      },
-      "save-as": async () => {
-        await this.saveDocument(true);
-      },
       "retry-save": async () => { await this.saveDocument(false); },
-      undo: () => { undo(this.editor); },
-      redo: () => { redo(this.editor); },
-      search: () => { openSearchPanel(this.editor); },
-      "insert-table": () => this.insertTable(),
-      bold: () => this.wrapSelection("**"),
-      italic: () => this.wrapSelection("*"),
-      strike: () => this.wrapSelection("~~"),
-      rename: () => this.performOperation(() => this.renameDocument()),
-      reveal: () => this.revealDocument(),
-      "export-pdf": () => this.performOperation(() => this.exportPdf()),
       preview: () => this.togglePreviewOnly(),
-      opacity: () => this.toggleOpacity(),
       settings: () => this.showSettings(),
       "apply-hotkey": () => this.applyHotkey(),
       "toggle-tabs": () => this.togglePanel("tabs"),
@@ -949,7 +914,6 @@ export class MarkdownQuickMemoApplication {
       "window-minimize": () => getCurrentWindow().minimize(),
       "window-maximize": () => getCurrentWindow().toggleMaximize(),
       "window-close": () => getCurrentWindow().close(),
-      hide: () => backend.hideWindow(),
       exit: () => this.exitWithConfirmation(),
       more: () => this.toggleMoreMenu(),
       "outline-expand": () => this.updateOutlineWidth(OUTLINE_WIDTH_STEP),
@@ -1467,12 +1431,6 @@ export class MarkdownQuickMemoApplication {
     this.outlineList.replaceChildren(...this.renderOutlineNodes(tree));
     const hasOutline = headings.length > 0;
     this.outline.hidden = this.outlineVisible === false || (!hasOutline && this.outlineVisible !== true);
-    if (!hasOutline) {
-      const empty = document.createElement("p");
-      empty.className = "outline-empty";
-      empty.textContent = "見出しを入力すると目次が表示されます。";
-      this.outlineList.append(empty);
-    }
     this.workspace.classList.toggle("has-outline", !this.outline.hidden);
     this.updateTabPanel();
     if (!hasOutline && this.outlineNavigationActive) {
@@ -1939,15 +1897,39 @@ export class MarkdownQuickMemoApplication {
     for (const control of this.root.querySelectorAll<HTMLButtonElement>("button[data-action]")) {
       const action = control.dataset.action ?? "";
       if (DOCUMENT_ACTIONS.has(action) && action !== "retry-save") {
-        control.disabled = !this.activeTab || (enabled && EDIT_ACTIONS.has(action));
+        control.disabled = !this.activeTab;
       }
     }
   }
 
+  private bindTheme(): void {
+    const selector = this.required<HTMLSelectElement>("#theme-select");
+    const systemTheme = window.matchMedia?.("(prefers-color-scheme: dark)");
+    const applyTheme = () => {
+      const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+      const theme = saved === "light" || saved === "dark" ? saved : systemTheme?.matches ? "dark" : "light";
+      document.documentElement.dataset.theme = theme;
+      selector.value = theme;
+    };
+    selector.addEventListener("change", () => {
+      window.localStorage.setItem(THEME_STORAGE_KEY, selector.value);
+      applyTheme();
+    });
+    window.addEventListener("storage", (event) => {
+      if (event.key === THEME_STORAGE_KEY || event.key === null) applyTheme();
+    });
+    systemTheme?.addEventListener("change", applyTheme);
+    applyTheme();
+  }
+
   private async showSettings(): Promise<void> {
-    const status = await backend.hotkeyStatus();
-    this.hotkeyInput.value = status.shortcut;
-    this.renderHotkeyStatus(status);
+    try {
+      const status = await backend.hotkeyStatus();
+      this.hotkeyInput.value = status.shortcut;
+      this.renderHotkeyStatus(status);
+    } catch {
+      this.hotkeyStatus.textContent = "ホットキーの登録状態を取得できませんでした。";
+    }
     this.settingsDialog.showModal();
   }
 
@@ -1978,8 +1960,7 @@ export class MarkdownQuickMemoApplication {
     const menu = this.required("#more-menu");
     if (!menu.hidden) { this.hideMoreMenu(true); return; }
     menu.hidden = false;
-    this.required("#command-menu").hidden = false;
-    this.required("#shortcut-list").hidden = true;
+    this.showMenuPage("commands");
     this.required<HTMLButtonElement>("button[data-action='more']").setAttribute(
       "aria-expanded",
       String(!menu.hidden),
@@ -1997,8 +1978,15 @@ export class MarkdownQuickMemoApplication {
   }
 
   private menuButtons(): HTMLButtonElement[] {
-    const view = this.required("#command-menu").hidden ? "#shortcut-list" : "#command-menu";
-    return Array.from(this.required(view).querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+    return Array.from(this.required("#more-menu > [data-menu-page]:not([hidden])").querySelectorAll<HTMLButtonElement>("button"));
+  }
+
+  private showMenuPage(page: "commands" | "shortcuts" | "math-help"): void {
+    const menu = this.required("#more-menu");
+    for (const panel of menu.querySelectorAll<HTMLElement>("[data-menu-page]")) {
+      panel.hidden = panel.dataset.menuPage !== page;
+    }
+    menu.scrollTop = 0;
   }
 
   private handleMenuKey(event: KeyboardEvent): boolean {
@@ -2007,7 +1995,7 @@ export class MarkdownQuickMemoApplication {
       event.preventDefault(); event.stopPropagation(); this.hideMoreMenu(true); return true;
     }
     if (event.key === "Tab") { this.hideMoreMenu(true); return false; }
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) || event.ctrlKey || event.altKey || event.metaKey) return false;
+    if (this.required("#command-menu").hidden || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) || event.ctrlKey || event.altKey || event.metaKey) return false;
     const buttons = this.menuButtons();
     const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
     const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
