@@ -124,7 +124,18 @@ function moveHorizontally(view: EditorView, forward: boolean): boolean {
   const selection = view.state.selection.main;
   if (view.composing || view.state.selection.ranges.length !== 1 || !selection.empty) return false;
   const current = context(view);
-  if (!current) return false;
+  if (!current) {
+    const line = view.state.doc.lineAt(selection.head);
+    if (selection.head !== (forward ? line.to : line.from)) return false;
+    const position = selection.head + (forward ? 1 : -1);
+    if (position < 0 || position > view.state.doc.length) return false;
+    const table = findTable(view.state, position);
+    if (!table) return false;
+    moveTo(view, table, forward ? { row: 0, column: 0 } : {
+      row: table.rows.length - 1, column: table.columns - 1,
+    }, { atEnd: !forward });
+    return true;
+  }
   const { table, cell } = current;
   const range = table.rows[cell.row]!.cells[cell.column];
   if (range && (selection.head < range.from || selection.head > range.to)) {
@@ -147,7 +158,7 @@ function moveHorizontally(view: EditorView, forward: boolean): boolean {
   }
   const row = cell.row + (forward ? 1 : -1);
   if (row < 0 || row >= table.rows.length) return exitTable(view, forward ? "below" : "above");
-  moveTo(view, table, { row, column: 0 }, { atEnd: !forward });
+  moveTo(view, table, { row, column: forward ? 0 : table.columns - 1 }, { atEnd: !forward });
   return true;
 }
 
@@ -411,6 +422,25 @@ const menuActions: [TableAction, string][] = [
 
 interface TableCallbacks { onInsertTable: () => void }
 
+const associateTableCaret = EditorState.transactionFilter.of(transaction => {
+  const selection = transaction.selection;
+  if (!selection || selection.ranges.length !== 1 || !selection.main.empty ||
+      transaction.effects.some(effect => effect.is(tableInteractionEffect))) return transaction;
+  const { head, assoc, bidiLevel, goalColumn } = selection.main;
+  if (!transaction.newDoc.lineAt(head).text.includes("|")) return transaction;
+  const table = findTable(transaction.state, head);
+  if (!table) return transaction;
+  const { row, column } = coordinateAt(table, head);
+  const cell = table.rows[row]!.cells[column];
+  // At a cell boundary CodeMirror can measure the hidden padding instead of the cell.
+  const side = head === cell?.from ? 1 : head === cell?.to ? -1 : assoc;
+  if (side === assoc) return transaction;
+  return [transaction, {
+    selection: EditorSelection.create([EditorSelection.cursor(head, side, bidiLevel ?? undefined, goalColumn)]),
+    sequential: true,
+  }];
+});
+
 const separateTableFromInput = EditorState.transactionFilter.of(transaction => {
   if (!transaction.docChanged || !transaction.isUserEvent("input")) return transaction;
   const { startState, changes, newDoc } = transaction;
@@ -428,7 +458,7 @@ const separateTableFromInput = EditorState.transactionFilter.of(transaction => {
 });
 
 export function tableEditing(callbacks: TableCallbacks): Extension {
-  return [tableInteraction, separateTableFromInput, Prec.highest(keymap.of([
+  return [tableInteraction, associateTableCaret, separateTableFromInput, Prec.highest(keymap.of([
     { key: "Tab", run: view => navigate(view, "next") }, { key: "Shift-Tab", run: view => navigate(view, "previous") },
     { key: "Enter", run: view => navigate(view, "enter") },
     { key: "ArrowUp", run: view => navigate(view, "up") }, { key: "ArrowDown", run: view => navigate(view, "down") },
