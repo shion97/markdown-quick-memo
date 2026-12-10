@@ -30,6 +30,7 @@ import { tags } from "@lezer/highlight";
 import { GFM } from "@lezer/markdown";
 import { markdownDecorations } from "./decorations";
 import { markdownInputAssistance } from "./input-assistance";
+import { mathInputAssistance } from "./math-assistance";
 import { requestCompleteOutline, type OutlineHeading } from "./outline";
 import { selectedTableText, tableEditing } from "./table-editing";
 
@@ -274,6 +275,7 @@ export function createEditor(
       ]),
     ),
     keymap.of([...defaultKeymap, ...historyKeymap, ...searchKeymap]),
+    mathInputAssistance,
     tableEditing({ onInsertTable: () => callbacks.onInsertTable?.() }),
     markdownInputAssistance(),
     markdownDecorations,

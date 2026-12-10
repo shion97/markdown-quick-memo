@@ -1,4 +1,5 @@
 import katex from "katex";
+import "katex/contrib/mhchem";
 
 export const MAX_MATH_INPUT_LENGTH = 4_000;
 export const MAX_KATEX_EXPANSIONS = 1_000;
@@ -45,6 +46,7 @@ export function findMathRanges(
   text: string,
   offset = 0,
   protectedRanges: readonly ProtectedRange[] = [],
+  includeEmpty = false,
 ): MathRange[] {
   const ranges: MathRange[] = [];
   let index = 0;
@@ -104,7 +106,7 @@ export function findMathRanges(
     const absoluteTo = offset + to;
     const expression = text.slice(from + delimiterLength, end);
     if (
-      expression.trim() !== "" &&
+      (includeEmpty || expression.trim() !== "") &&
       expression.length <= MAX_MATH_INPUT_LENGTH &&
       !overlapsProtected(absoluteFrom, absoluteTo, protectedRanges)
     ) {
@@ -141,6 +143,7 @@ export function renderMath(expression: string, display: boolean): string {
     strict: "warn",
     maxExpand: MAX_KATEX_EXPANSIONS,
     maxSize: MAX_KATEX_SIZE,
+    macros: { "\\eqalign": "\\begin{aligned}#1\\end{aligned}" },
     output: "htmlAndMathml",
   });
   if (renderedMathCache.size >= MAX_CACHE_ENTRIES) {
