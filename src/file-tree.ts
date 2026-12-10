@@ -35,12 +35,17 @@ export class FileTree {
   private readonly expanded = new Set<string>();
   private readonly excluded = new Set<string>();
   private readonly createdDirectories = new Set<string>();
+  private activeFile: string | null = null;
   private selection: string | null = null;
   private createButton: HTMLButtonElement | null = null;
   private menuTarget: { button: HTMLButtonElement; entry: TreeEntry } | null = null;
   private busy = false;
 
-  constructor(panel: HTMLElement, private readonly openFile: (path: string) => Promise<void>) {
+  constructor(
+    panel: HTMLElement,
+    private readonly openFile: (path: string) => Promise<void>,
+    private readonly onRemoval: () => Promise<void>,
+  ) {
     this.tree = panel.querySelector("#file-tree")!;
     this.form = panel.querySelector("form")!;
     this.input = this.form.querySelector("input")!;
@@ -92,6 +97,22 @@ export class FileTree {
       excluded: Array.from(this.excluded),
       ...(this.createdDirectories.size ? { createdDirectories: Array.from(this.createdDirectories) } : {}),
     };
+  }
+
+  containsFile(path: string): boolean {
+    const key = pathKey(path);
+    const excluded = Array.from(this.excluded);
+    return key.endsWith(".md") && Array.from(this.roots.keys()).some((root) =>
+      containsPath(root, key) && !excluded.some((entry) => containsPath(root, entry) && containsPath(entry, key)),
+    );
+  }
+
+  setActiveFile(path: string | null): void {
+    const key = path ? pathKey(path) : null;
+    if (key === this.activeFile) return;
+    this.activeFile = key;
+    if (key) this.expandAncestors(key.slice(0, key.lastIndexOf("\\")));
+    this.render();
   }
 
   restore(snapshot: FileTreeSession | undefined): void {
@@ -226,6 +247,7 @@ export class FileTree {
         if (!isExpanded && root) void this.refresh(root);
       });
     } else {
+      if (key === this.activeFile) button.setAttribute("aria-current", "page");
       button.addEventListener("click", () => {
         if (this.busy) return;
         const parent = entry.path.replace(/[\\/][^\\/]+$/, "");
@@ -283,6 +305,7 @@ export class FileTree {
       this.excluded.add(key);
     }
     this.render();
+    await this.onRemoval();
   }
 
   refreshForFile(path: string): void {
@@ -332,15 +355,7 @@ export class FileTree {
       const insideWorkspace = Array.from(this.roots.keys()).some((root) => containsPath(root, parentKey));
       const parentExcluded = directory && Array.from(this.excluded).some((entry) => containsPath(entry, parentKey));
       if (insideWorkspace && !parentExcluded) {
-        if (directory) {
-          let ancestor = parentKey;
-          while (ancestor) {
-            this.expanded.add(ancestor);
-            if (this.roots.has(ancestor)) break;
-            const separator = ancestor.lastIndexOf("\\");
-            ancestor = separator < 0 ? "" : ancestor.slice(0, separator);
-          }
-        }
+        if (directory) this.expandAncestors(parentKey);
         this.refreshForFile(path);
       } else this.addRoot(directory ? path : parent);
     } catch (error) {
@@ -354,6 +369,16 @@ export class FileTree {
     this.cancelCreation(directory);
     if (directory) this.showNotice("フォルダを作成しました。");
     else await this.openFile(path);
+  }
+
+  private expandAncestors(path: string): void {
+    let ancestor = path;
+    while (ancestor) {
+      this.expanded.add(ancestor);
+      if (this.roots.has(ancestor)) break;
+      const separator = ancestor.lastIndexOf("\\");
+      ancestor = separator < 0 ? "" : ancestor.slice(0, separator);
+    }
   }
 
   private showNotice(message: string, error = false): void {

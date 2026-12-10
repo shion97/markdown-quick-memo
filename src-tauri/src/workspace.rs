@@ -902,7 +902,7 @@ mod tests {
             "stale".into(),
             WindowSession {
                 tabs: vec![],
-                active_tab: 0,
+                active_tab: Some(0),
                 file_tree: None,
             },
         );
@@ -931,7 +931,7 @@ mod tests {
             "memo-1".into(),
             WindowSession {
                 tabs: vec![],
-                active_tab: 0,
+                active_tab: Some(0),
                 file_tree: None,
             },
         );

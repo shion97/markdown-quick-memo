@@ -45,6 +45,12 @@ const MIN_EDITOR_WIDTH = 560;
 const MIN_TABS_SECTION_HEIGHT = 44;
 const MIN_FILE_TREE_HEIGHT = 115;
 const SIDEBAR_RESIZE_STEP = 16;
+const EDIT_ACTIONS = new Set(["undo", "redo", "insert-table", "bold", "italic", "strike"]);
+const DOCUMENT_ACTIONS = new Set([
+  ...EDIT_ACTIONS, "close-tab", "save", "save-as", "retry-save", "search", "rename",
+  "reveal", "export-pdf", "preview", "toggle-outline",
+]);
+const DOCUMENT_SHORTCUTS = new Set(["l", "m", "s", "r", "e", "p", "x", "b", "i", "t"]);
 const NEW_FILE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V4h9l5 5v11H5Zm9-16v5h5m-7 3v5m-2.5-2.5h5"/></svg>';
 const OPEN_FOLDER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5h7l2 2h8v3M3 19l4-9h15l-4 9H3Z"/></svg>';
 const NEW_FOLDER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7V5h7l2 2h9v13H3V7Zm9 4v6m-3-3h6"/></svg>';
@@ -106,7 +112,7 @@ interface TabSnapshot {
 
 export class MarkdownQuickMemoApplication {
   private tabs: DocumentTab[] = [];
-  private activeTab!: DocumentTab;
+  private activeTab: DocumentTab | null = null;
   private initialized = false;
   private windowLabel = "main";
   private tabsNavigationActive = false;
@@ -118,11 +124,14 @@ export class MarkdownQuickMemoApplication {
   private receiving = new Set<string>();
   private transferSubmitted = false;
   private transferPoll: number | undefined;
-  private get revision(): RevisionTracker { return this.activeTab.revision; }
-  private get editor(): EditorView { return this.activeTab.editor; }
-  private get currentPath(): string | null { return this.activeTab.path; }
-  private set currentPath(path: string | null) { this.activeTab.path = path; }
-  private get collapsedOutlineKeys(): Set<string> { return this.activeTab.collapsed; }
+  private get documentTab(): DocumentTab {
+    if (!this.activeTab) throw new Error("文書を開いていません。");
+    return this.activeTab;
+  }
+  private get revision(): RevisionTracker { return this.documentTab.revision; }
+  private get editor(): EditorView { return this.documentTab.editor; }
+  private get currentPath(): string | null { return this.activeTab?.path ?? null; }
+  private get collapsedOutlineKeys(): Set<string> { return this.documentTab.collapsed; }
   private readonly editorHost: HTMLElement;
   private readonly workspace: HTMLElement;
   private readonly fileTree: FileTree;
@@ -148,8 +157,10 @@ export class MarkdownQuickMemoApplication {
     this.root.innerHTML = this.layout();
     this.editorHost = this.required("#editor");
     this.workspace = this.required("#workspace");
-    this.fileTree = new FileTree(this.required("#files"), (path) =>
-      this.performOperation(() => this.openRequestedPath(path, false, true)),
+    this.fileTree = new FileTree(
+      this.required("#files"),
+      (path) => this.performOperation(() => this.openRequestedPath(path, false, true)),
+      () => this.reconcileWorkspaceDocument(),
     );
     this.title = this.required("#document-title");
     this.status = this.required("#status");
@@ -167,9 +178,10 @@ export class MarkdownQuickMemoApplication {
     this.updateOutlineWidth(0);
   }
 
-  private createTab(id: string = window.crypto.randomUUID(), workspaceFile = false): DocumentTab {
+  private createTab(id: string = window.crypto.randomUUID(), workspaceFile = false, activate = true): DocumentTab {
     const host = document.createElement("div");
     host.className = "tab-editor";
+    host.hidden = !activate;
     this.editorHost.append(host);
     const tab: DocumentTab = {
       id, host, workspaceFile, editor: undefined as unknown as EditorView, path: null,
@@ -197,11 +209,11 @@ export class MarkdownQuickMemoApplication {
       onInsertTable: () => this.insertTable(),
     });
     this.tabs.push(tab);
-    this.selectTab(tab);
+    if (activate) this.selectTab(tab);
     return tab;
   }
 
-  private selectTab(tab: DocumentTab, focusEditor = true): void {
+  private selectTab(tab: DocumentTab | null, focusEditor = true): void {
     const previous = this.activeTab;
     if (previous && previous !== tab) {
       previous.scrollTop = previous.editor.scrollDOM.scrollTop;
@@ -210,19 +222,30 @@ export class MarkdownQuickMemoApplication {
     this.activeTab = tab;
     for (const candidate of this.tabs) candidate.host.hidden = candidate !== tab;
     this.selectedOutlineKey = null;
+    this.required("#no-document").hidden = Boolean(tab);
     this.updateTitle();
-    this.updateDocumentSummary(tab.editor.state.doc.toString());
     this.updatePreviewButton();
     this.updateEmptyHint();
-    if (previous !== tab) tab.editor.requestMeasure({ read: () => null, write: () => {
-      if (this.activeTab !== tab) return;
-      tab.editor.scrollDOM.scrollTop = tab.scrollTop;
-      tab.editor.scrollDOM.scrollLeft = tab.scrollLeft;
-    } });
-    else tab.editor.requestMeasure();
+    if (tab) {
+      this.updateDocumentSummary(tab.editor.state.doc.toString());
+      if (previous !== tab) tab.editor.requestMeasure({ read: () => null, write: () => {
+        if (this.activeTab !== tab) return;
+        tab.editor.scrollDOM.scrollTop = tab.scrollTop;
+        tab.editor.scrollDOM.scrollLeft = tab.scrollLeft;
+      } });
+      else tab.editor.requestMeasure();
+    } else {
+      this.status.textContent = "";
+      this.cursorPosition.textContent = "";
+      this.outline.hidden = true;
+      this.outlineList.replaceChildren();
+      this.workspace.classList.remove("has-outline");
+      this.stopOutlineNavigation();
+      this.updateTabPanel();
+    }
     if (focusEditor) {
       this.stopTabNavigation();
-      tab.editor.focus();
+      this.focusEditor();
     } else this.focusTabButton();
   }
 
@@ -230,7 +253,7 @@ export class MarkdownQuickMemoApplication {
     const list = this.required("#tab-list");
     const focused = list.contains(document.activeElement);
     const visible = this.tabs.filter((tab) => !tab.workspaceFile);
-    const focusableTab = this.activeTab.workspaceFile ? visible[0] : this.activeTab;
+    const focusableTab = !this.activeTab || this.activeTab.workspaceFile ? visible[0] : this.activeTab;
     list.replaceChildren(...visible.map((tab) => {
       const row = document.createElement("div");
       row.className = "tab-row";
@@ -252,6 +275,11 @@ export class MarkdownQuickMemoApplication {
       return row;
     }));
     if (focused && this.tabsNavigationActive) this.focusTabButton();
+  }
+
+  private focusEditor(): void {
+    if (this.activeTab) this.activeTab.editor.focus();
+    else this.required<HTMLButtonElement>("#no-document [data-action='new']").focus();
   }
 
   private focusTabButton(): void {
@@ -277,7 +305,7 @@ export class MarkdownQuickMemoApplication {
     if (event.ctrlKey && !event.shiftKey && key === "k") {
       action = () => {
         if (event.repeat) return;
-        if (this.tabsNavigationActive) { this.stopTabNavigation(); this.editor.focus(); }
+        if (this.tabsNavigationActive) { this.stopTabNavigation(); this.focusEditor(); }
         else {
           if (this.outlineNavigationActive) this.stopOutlineNavigation();
           this.tabsVisible = true;
@@ -289,18 +317,18 @@ export class MarkdownQuickMemoApplication {
         }
       };
     } else if (event.ctrlKey && !event.shiftKey && key === "d") {
-      action = () => { if (!event.repeat) void this.performOperation(() => this.closeTab(this.activeTab)); };
+      action = () => { if (!event.repeat && this.activeTab) void this.performOperation(() => this.closeTab()); };
     } else if (event.ctrlKey && event.shiftKey && (key === "n" || key === "o")) {
       action = () => { if (!event.repeat) void this.performOperation(() => key === "n" ? this.newTab() : this.openDocument(true)); };
     } else if (this.tabsNavigationActive && event.ctrlKey && !event.shiftKey && (key === "arrowup" || key === "arrowdown")) {
       action = () => {
         const visible = this.tabs.filter((tab) => !tab.workspaceFile);
-        const index = visible.indexOf(this.activeTab);
+        const index = this.activeTab ? visible.indexOf(this.activeTab) : -1;
         const next = Math.max(0, Math.min(visible.length - 1, index + (key === "arrowdown" ? 1 : -1)));
         if (visible[next]) this.selectTab(visible[next], false);
       };
     } else if (this.tabsNavigationActive && !event.ctrlKey && (key === "enter" || key === "escape")) {
-      action = () => { this.stopTabNavigation(); this.editor.focus(); };
+      action = () => { this.stopTabNavigation(); this.focusEditor(); };
     }
     if (!action) return false;
     event.preventDefault();
@@ -319,7 +347,7 @@ export class MarkdownQuickMemoApplication {
       this.operationPending = false;
       this.root.inert = this.exitLocked;
       for (const tab of this.tabs) this.scheduleAutoSave(tab);
-      if (!this.exitLocked && this.tabs.length) this.editor.focus();
+      if (!this.exitLocked) this.focusEditor();
     }
   }
 
@@ -330,21 +358,14 @@ export class MarkdownQuickMemoApplication {
     this.editor.focus();
   }
 
-  private async closeTab(tab: DocumentTab): Promise<void> {
+  private async closeTab(tab = this.activeTab): Promise<void> {
+    if (!tab) return;
     const previous = this.activeTab;
     this.selectTab(tab);
     if (!(await this.confirmDiscardOrSave())) { this.selectTab(previous); return; }
-    if (this.tabs.length === 1) {
-      if (this.initialized) await backend.clearDocument(tab.id);
-      tab.workspaceFile = false;
-      this.setDocument("", null);
-      setPreviewOnly(this.editor, false);
-      this.updatePreviewButton();
-    } else {
-      if (this.initialized) await backend.releaseDocument(tab.id);
-      this.removeTab(tab);
-      if (previous !== tab && this.tabs.includes(previous)) this.selectTab(previous);
-    }
+    if (this.initialized) await backend.releaseDocument(tab.id);
+    this.removeTab(tab);
+    if (previous !== tab) this.selectTab(previous);
   }
 
   private removeTab(tab: DocumentTab): void {
@@ -352,10 +373,29 @@ export class MarkdownQuickMemoApplication {
     const index = this.tabs.indexOf(tab);
     if (index < 0) return;
     this.tabs.splice(index, 1);
+    if (this.activeTab === tab) {
+      const next = this.tabs.find((candidate, offset) => offset >= index && !candidate.workspaceFile) ??
+        this.tabs.filter((candidate) => !candidate.workspaceFile).at(-1) ?? null;
+      this.selectTab(next);
+    } else this.renderTabs();
     tab.editor.destroy();
     tab.host.remove();
-    const next = this.tabs[Math.min(index, this.tabs.length - 1)];
-    if (next) this.selectTab(this.activeTab === tab ? next : this.activeTab);
+  }
+
+  private async reconcileWorkspaceDocument(): Promise<void> {
+    const tab = this.tabs.find((candidate) => candidate.workspaceFile);
+    if (!tab?.path || this.fileTree.containsFile(tab.path)) return;
+    await this.performOperation(async () => {
+      if (tab.saving) await tab.saving;
+      if (tab.path && this.fileTree.containsFile(tab.path)) return;
+      if (tab.revision.dirty) {
+        tab.workspaceFile = false;
+        this.updateTitle();
+        return;
+      }
+      if (this.initialized) await backend.releaseDocument(tab.id);
+      this.removeTab(tab);
+    });
   }
 
   private tabIndexAt(clientY: number): number {
@@ -460,7 +500,7 @@ export class MarkdownQuickMemoApplication {
     } finally {
       this.operationPending = false;
       this.root.inert = this.exitLocked;
-      if (this.tabs.length) this.editor.focus();
+      this.focusEditor();
     }
   }
 
@@ -496,7 +536,7 @@ export class MarkdownQuickMemoApplication {
     const incoming = await backend.pendingTransfer();
     const restoreFailures: string[] = [];
     if (!incoming) {
-      await backend.registerDocument(this.activeTab.id);
+      await backend.registerDocument(this.documentTab.id);
       if (bootstrap.session) {
         restoreFailures.push(...await this.restoreWindowSession(bootstrap.session));
       } else {
@@ -519,7 +559,7 @@ export class MarkdownQuickMemoApplication {
         for (const tab of this.tabs) {
           if (locked) this.cancelAutoSave(tab); else this.scheduleAutoSave(tab);
         }
-        if (!locked && this.tabs.length) this.editor.focus();
+        if (!locked) this.focusEditor();
       }),
       onBackendEvent("check-exit", () => this.checkExit()),
       onBackendPayload<TabTransfer>("receive-tab", (transfer) => { void this.receiveTab(transfer); }),
@@ -529,7 +569,7 @@ export class MarkdownQuickMemoApplication {
       onBackendPayload<number | null>("tab-drag-hover", (position) => {
         this.required("#tabs").classList.toggle("tabs-drag-over", position !== null);
       }),
-      onBackendEvent("focus-editor", () => this.editor.focus()),
+      onBackendEvent("focus-editor", () => this.focusEditor()),
       onBackendEvent("close-requested", () => this.exitWithConfirmation()),
       onBackendEvent("hotkey-triggered", async () => {
         if (this.settingsDialog.open) {
@@ -543,7 +583,6 @@ export class MarkdownQuickMemoApplication {
     ]);
     this.initialized = true;
     await backend.frontendReady();
-    this.fileTree.restore(bootstrap.session?.fileTree);
     if (incoming) await this.receiveTab(incoming, true);
     if (restoreFailures.length > 0) {
       await message(
@@ -551,21 +590,24 @@ export class MarkdownQuickMemoApplication {
         { title: DEFAULT_TITLE, kind: "warning" },
       );
     }
-    this.editor.focus();
+    this.focusEditor();
   }
 
   private async restoreWindowSession(session: WindowSession): Promise<string[]> {
+    this.fileTree.restore(session.fileTree);
     const failures: string[] = [];
     const restored = new Map<number, DocumentTab>();
     const placeholder = this.activeTab;
+    const keepDraft = session.tabs.length === 0 && session.activeTab !== null;
+    if (!keepDraft) this.selectTab(null, false);
     for (const [index, snapshot] of session.tabs.entries()) {
+      if (snapshot.workspace && !this.fileTree.containsFile(snapshot.path)) continue;
       const reuse = !snapshot.workspace && this.isReusableEmptyTab(placeholder);
-      const tab = reuse ? placeholder : this.createTab(undefined, snapshot.workspace);
+      const tab = reuse ? placeholder : this.createTab(undefined, snapshot.workspace, false);
       try {
         if (!reuse) await backend.registerDocument(tab.id);
         const payload = await backend.openDocument(snapshot.path, tab.id);
-        this.selectTab(tab);
-        this.loadPayload(payload);
+        this.setDocument(payload.content, payload.path, tab);
         setPreviewOnly(tab.editor, snapshot.preview);
         restored.set(index, tab);
       } catch {
@@ -576,12 +618,13 @@ export class MarkdownQuickMemoApplication {
         }
       }
     }
-    const selected = restored.get(session.activeTab) ?? restored.values().next().value;
-    if (selected) {
-      this.selectTab(selected);
-    } else {
-      this.setDocument("", null);
+    if (this.isReusableEmptyTab(placeholder) && !keepDraft) {
+      await backend.releaseDocument(placeholder.id);
+      this.removeTab(placeholder);
     }
+    const selected = session.activeTab === null ? null :
+      restored.get(session.activeTab) ?? [...restored.values()].find((tab) => !tab.workspaceFile) ?? (keepDraft ? placeholder : null);
+    this.selectTab(selected);
     return failures;
   }
 
@@ -715,7 +758,16 @@ export class MarkdownQuickMemoApplication {
               </div>
             </section>
           </aside>
-          <section id="editor" class="editor-host" aria-label="Markdown編集欄"><div id="empty-hint" class="empty-hint"><p>ここから書き始める</p><span>そのまま入力できます。Ctrl+Oで開く · Ctrl+Sで初回保存</span></div></section>
+          <section id="editor" class="editor-host" aria-label="Markdown編集欄">
+            <div id="empty-hint" class="empty-hint"><p>ここから書き始める</p><span>そのまま入力できます。Ctrl+Oで開く · Ctrl+Sで初回保存</span></div>
+            <section id="no-document" class="no-document" aria-labelledby="no-document-title" hidden>
+              <h2 id="no-document-title">文書を開いていません</h2>
+              <div class="no-document-actions">
+                <button type="button" class="primary" data-action="new">新規作成</button>
+                <button type="button" data-action="open">ファイルを開く</button>
+              </div>
+            </section>
+          </section>
           <aside id="outline" class="outline-panel" aria-label="目次" hidden>
             <div class="panel-resize-handle" data-resize-panel="outline" title="ドラッグで目次の幅を変更" aria-hidden="true"></div>
             <header class="outline-header">
@@ -853,6 +905,7 @@ export class MarkdownQuickMemoApplication {
 
   private async runAction(action: string): Promise<void> {
     if (this.operationPending || this.exitLocked) return;
+    if (!this.activeTab && DOCUMENT_ACTIONS.has(action)) return;
     if (["shortcuts", "commands"].includes(action)) {
       this.required("#command-menu").hidden = action === "shortcuts";
       this.required("#shortcut-list").hidden = action === "commands";
@@ -861,15 +914,15 @@ export class MarkdownQuickMemoApplication {
     }
     if (action !== "more" && !this.required("#more-menu").hidden) {
       this.hideMoreMenu();
-      this.editor.focus();
+      this.focusEditor();
     }
-    if (this.editor.state.readOnly && ["undo", "redo", "insert-table", "bold", "italic", "strike"].includes(action)) return;
+    if (this.activeTab?.editor.state.readOnly && EDIT_ACTIONS.has(action)) return;
     const actions: Record<string, () => void | Promise<void>> = {
       new: () => this.performOperation(() => this.newDocument()),
       open: () => this.performOperation(() => this.openDocument()),
       "new-tab": () => this.performOperation(() => this.newTab()),
       "open-tab": () => this.performOperation(() => this.openDocument(true)),
-      "close-tab": () => this.performOperation(() => this.closeTab(this.activeTab)),
+      "close-tab": () => this.performOperation(() => this.closeTab()),
       save: async () => {
         await this.saveDocument(false);
       },
@@ -911,6 +964,10 @@ export class MarkdownQuickMemoApplication {
       return;
     }
     const key = event.key.toLowerCase();
+    if (!this.activeTab && DOCUMENT_SHORTCUTS.has(key)) {
+      event.preventDefault();
+      return;
+    }
     if (key === "l" && !event.shiftKey) {
       event.preventDefault();
       if (!event.repeat) {
@@ -1019,11 +1076,13 @@ export class MarkdownQuickMemoApplication {
   }
 
   private async newDocument(): Promise<void> {
+    const tab = this.activeTab;
+    if (!tab) return this.newTab();
     if (!(await this.confirmDiscardOrSave())) {
       return;
     }
-    if (this.initialized) await backend.clearDocument(this.activeTab.id);
-    this.activeTab.workspaceFile = false;
+    if (this.initialized) await backend.clearDocument(tab.id);
+    tab.workspaceFile = false;
     this.setDocument("", null);
   }
 
@@ -1039,8 +1098,8 @@ export class MarkdownQuickMemoApplication {
     }
   }
 
-  private isReusableEmptyTab(tab: DocumentTab): boolean {
-    return tab.path === null && !tab.revision.dirty && tab.editor.state.doc.length === 0;
+  private isReusableEmptyTab(tab: DocumentTab | null): tab is DocumentTab {
+    return Boolean(tab && tab.path === null && !tab.revision.dirty && tab.editor.state.doc.length === 0);
   }
 
   private localTabForPath(path: string): DocumentTab | undefined {
@@ -1091,6 +1150,7 @@ export class MarkdownQuickMemoApplication {
   }
 
   private saveDocument(saveAs: boolean, tab = this.activeTab): Promise<boolean> {
+    if (!tab) return Promise.resolve(false);
     if (tab.saving) return tab.saving;
     const pending = this.saveTab(tab, saveAs);
     tab.saving = pending;
@@ -1118,6 +1178,7 @@ export class MarkdownQuickMemoApplication {
       const result = await backend.saveDocument(tab.editor.state.doc.toString(), tab.revision.current, requestedPath, tab.id);
       if (result.path !== tab.path) this.fileTree.refreshForFile(result.path);
       tab.path = result.path;
+      if (tab.workspaceFile && !this.fileTree.containsFile(tab.path)) tab.workspaceFile = false;
       tab.saveError = null;
       const accepted = tab.revision.acceptSavedRevision(result.revision);
       this.updateTitle();
@@ -1137,7 +1198,7 @@ export class MarkdownQuickMemoApplication {
 
   private scheduleAutoSave(tab = this.activeTab): void {
     this.cancelAutoSave(tab);
-    if (!tab.path || !tab.revision.dirty || this.exitLocked || this.transferring === tab) return;
+    if (!tab?.path || !tab.revision.dirty || this.exitLocked || this.transferring === tab) return;
     tab.timer = window.setTimeout(() => {
       tab.timer = undefined;
       if (tab.saving) this.scheduleAutoSave(tab);
@@ -1146,12 +1207,14 @@ export class MarkdownQuickMemoApplication {
   }
 
   private cancelAutoSave(tab = this.activeTab): void {
+    if (!tab) return;
     if (tab.timer !== undefined) window.clearTimeout(tab.timer);
     tab.timer = undefined;
   }
 
   private async renameDocument(): Promise<void> {
     const tab = this.activeTab;
+    if (!tab) return;
     this.cancelAutoSave(tab);
     if (tab.saving) await tab.saving;
     if (!tab.path && !(await this.saveDocument(true, tab))) {
@@ -1168,6 +1231,7 @@ export class MarkdownQuickMemoApplication {
       const payload = await backend.renameDocument(name, tab.id);
       if (tab.path) this.fileTree.refreshForFile(tab.path);
       tab.path = payload.path;
+      if (tab.workspaceFile && !this.fileTree.containsFile(tab.path)) tab.workspaceFile = false;
       this.updateTitle();
     } catch (error) {
       await this.showError("名前を変更できませんでした", error);
@@ -1175,6 +1239,8 @@ export class MarkdownQuickMemoApplication {
   }
 
   private async revealDocument(): Promise<void> {
+    const tab = this.activeTab;
+    if (!tab) return;
     if (!this.currentPath) {
       await message("先にMarkdownファイルを保存してください。", {
         title: DEFAULT_TITLE,
@@ -1183,7 +1249,7 @@ export class MarkdownQuickMemoApplication {
       return;
     }
     try {
-      await backend.revealDocument(this.activeTab.id);
+      await backend.revealDocument(tab.id);
     } catch (error) {
       await this.showError("保存先を開けませんでした", error);
     }
@@ -1191,6 +1257,7 @@ export class MarkdownQuickMemoApplication {
 
   private async exportPdf(): Promise<void> {
     const tab = this.activeTab;
+    if (!tab) return;
     if (this.revision.dirty || !this.currentPath) {
       if (!(await this.saveDocument(false))) {
         return;
@@ -1231,7 +1298,7 @@ export class MarkdownQuickMemoApplication {
   }
 
   private async confirmDiscardOrSave(): Promise<boolean> {
-    if (this.activeTab.saving) await this.activeTab.saving;
+    if (this.activeTab?.saving) await this.activeTab.saving;
     this.cancelAutoSave();
     if (!this.revision.dirty) {
       return true;
@@ -1269,11 +1336,11 @@ export class MarkdownQuickMemoApplication {
       }
       accepted = true;
     } finally {
-      if (this.tabs.includes(activeBeforeExit)) this.selectTab(activeBeforeExit);
+      this.selectTab(activeBeforeExit);
       try {
         await backend.exitResponse(
           accepted,
-          accepted ? this.sessionSnapshot(activeBeforeExit.id) : null,
+          accepted ? this.sessionSnapshot(activeBeforeExit?.id ?? null) : null,
         );
       } catch (error) {
         await this.showError("終了できませんでした", error);
@@ -1281,14 +1348,15 @@ export class MarkdownQuickMemoApplication {
     }
   }
 
-  private sessionSnapshot(activeTabId = this.activeTab.id): WindowSession {
+  private sessionSnapshot(activeTabId = this.activeTab?.id ?? null): WindowSession {
     const savedTabs = this.tabs.filter(
-      (tab): tab is DocumentTab & { path: string } => tab.path !== null,
+      (tab): tab is DocumentTab & { path: string } =>
+        tab.path !== null && (!tab.workspaceFile || this.fileTree.containsFile(tab.path)),
     );
-    const activeTab = Math.max(
-      0,
-      savedTabs.findIndex((tab) => tab.id === activeTabId),
-    );
+    const selected = savedTabs.findIndex((tab) => tab.id === activeTabId);
+    const firstVisible = savedTabs.findIndex((tab) => !tab.workspaceFile);
+    const activeTab = selected >= 0 ? selected :
+      activeTabId === null ? null : savedTabs.length === 0 ? 0 : firstVisible >= 0 ? firstVisible : null;
     const fileTree = this.fileTree.snapshot();
     return {
       tabs: savedTabs.map((tab) => ({
@@ -1301,18 +1369,20 @@ export class MarkdownQuickMemoApplication {
     };
   }
 
-  private setDocument(content: string, path: string | null): void {
-    this.cancelAutoSave();
+  private setDocument(content: string, path: string | null, tab = this.documentTab): void {
+    this.cancelAutoSave(tab);
     this.suppressChanges = true;
-    replaceDocument(this.editor, content);
-    this.suppressChanges = false;
-    this.currentPath = path;
-    this.revision.reset();
-    this.activeTab.saveError = null;
-    this.collapsedOutlineKeys.clear();
-    this.updateTitle();
-    this.updateDocumentSummary(content);
-    this.updateEmptyHint();
+    try { replaceDocument(tab.editor, content); }
+    finally { this.suppressChanges = false; }
+    tab.path = path;
+    tab.revision.reset();
+    tab.saveError = null;
+    tab.collapsed.clear();
+    if (this.activeTab === tab) {
+      this.updateTitle();
+      this.updateDocumentSummary(content);
+      this.updateEmptyHint();
+    }
   }
 
   private loadPayload(payload: DocumentPayload): void {
@@ -1320,20 +1390,29 @@ export class MarkdownQuickMemoApplication {
   }
 
   private updateTitle(): void {
-    const dirtyMarker = this.revision.dirty ? "● " : "";
-    const name = fileName(this.currentPath);
+    const tab = this.activeTab;
+    const dirtyMarker = tab?.revision.dirty ? "● " : "";
+    const name = tab ? fileName(tab.path) : DEFAULT_TITLE;
     this.title.textContent = `${dirtyMarker}${name}`;
     this.title.title = this.currentPath ?? name;
-    document.title = `${dirtyMarker}${name} — ${DEFAULT_TITLE}`;
+    document.title = tab ? `${dirtyMarker}${name} — ${DEFAULT_TITLE}` : DEFAULT_TITLE;
+    this.fileTree.setActiveFile(tab?.workspaceFile ? tab.path : null);
     this.renderTabs();
     this.updateSaveStatus();
   }
 
   private updateSaveStatus(): void {
     const tab = this.activeTab;
+    const status = this.required("#save-status");
+    const error = this.required("#save-error");
+    status.hidden = !tab;
+    if (!tab) {
+      error.hidden = true;
+      this.required("#save-error-message").textContent = "";
+      return;
+    }
     const state = tab.savePending ? "saving" : tab.saveError ? "error" : !tab.path || tab.revision.dirty ? "unsaved" : "saved";
     const label = state === "saving" ? "保存中" : state === "error" ? "保存失敗" : state === "saved" ? "保存済み" : tab.path ? "未保存" : "未保存 · 初回保存";
-    const status = this.required("#save-status");
     const statusLabel = status.querySelector(".visually-hidden")!;
     if (statusLabel.textContent !== label) statusLabel.textContent = label;
     const paths = {
@@ -1345,7 +1424,6 @@ export class MarkdownQuickMemoApplication {
     status.querySelector("path")!.setAttribute("d", paths[state]);
     status.dataset.state = state;
     status.title = `${label}：${!tab.path ? "Ctrl+Sで保存先を選んでください" : tab.saveError ?? tab.path}`;
-    const error = this.required("#save-error");
     error.hidden = !tab.saveError;
     const errorMessage = this.required("#save-error-message");
     const errorText = tab.saveError ? `保存できませんでした：${tab.saveError}` : "";
@@ -1356,7 +1434,7 @@ export class MarkdownQuickMemoApplication {
   }
 
   private updateEmptyHint(): void {
-    this.required("#empty-hint").hidden = this.editor.state.doc.length > 0;
+    this.required("#empty-hint").hidden = this.activeTab?.editor.state.doc.length !== 0;
   }
 
   private updateDocumentSummary(content: string): void {
@@ -1510,7 +1588,7 @@ export class MarkdownQuickMemoApplication {
     this.resetOutlineNavigationHold();
     this.applyOutlineSelectionState();
     this.updatePanelControls();
-    this.editor.focus();
+    this.focusEditor();
   }
 
   private moveOutlineSelection(offset: number): void {
@@ -1611,10 +1689,11 @@ export class MarkdownQuickMemoApplication {
 
   private updatePanelControls(): void {
     const tabsOpen = this.tabsVisible ?? !this.workspace.classList.contains("tabs-auto-collapsed");
-    const outlineOpen = this.outlineVisible ?? (!this.outline.hidden && window.innerWidth >= 1200);
+    const outlinePreference = this.activeTab ? this.outlineVisible : false;
+    const outlineOpen = outlinePreference ?? (!this.outline.hidden && window.innerWidth >= 1200);
     for (const [panel, open, explicit, shortcut] of [
       ["tabs", tabsOpen, this.tabsVisible, "Ctrl+K"],
-      ["outline", outlineOpen, this.outlineVisible, "Ctrl+L"],
+      ["outline", outlineOpen, outlinePreference, "Ctrl+L"],
     ] as const) {
       this.workspace.classList.toggle(`${panel}-closed`, explicit === false);
       this.workspace.classList.toggle(`${panel}-open`, explicit === true);
@@ -1631,6 +1710,7 @@ export class MarkdownQuickMemoApplication {
   }
 
   private togglePanel(panel: "tabs" | "outline"): void {
+    if (panel === "outline" && !this.activeTab) return;
     const button = this.required<HTMLButtonElement>(`button[data-action='toggle-${panel}']`);
     const open = button.getAttribute("aria-expanded") !== "true";
     if (panel === "tabs") {
@@ -1645,7 +1725,7 @@ export class MarkdownQuickMemoApplication {
       this.workspace.classList.toggle("has-outline", open);
     }
     this.updateTabPanel();
-    this.editor.focus();
+    this.focusEditor();
   }
 
   private bindSidebarDivider(): void {
@@ -1742,7 +1822,9 @@ export class MarkdownQuickMemoApplication {
   }
 
   private async handleControlClick(position: number): Promise<void> {
-    const target = markdownTargetAt(this.editor.state, position);
+    const tab = this.activeTab;
+    if (!tab) return;
+    const target = markdownTargetAt(tab.editor.state, position);
     if (!target) {
       return;
     }
@@ -1762,7 +1844,7 @@ export class MarkdownQuickMemoApplication {
       return;
     }
     try {
-      this.imageElement.src = await backend.localImageData(target.target, this.activeTab.id);
+      this.imageElement.src = await backend.localImageData(target.target, tab.id);
       this.imageDialog.showModal();
     } catch (error) {
       await this.showError("画像を表示できませんでした", error);
@@ -1840,7 +1922,7 @@ export class MarkdownQuickMemoApplication {
   }
 
   private updatePreviewButton(): void {
-    const enabled = this.editor.state.readOnly;
+    const enabled = this.activeTab?.editor.state.readOnly ?? false;
     const button = this.required<HTMLButtonElement>(
       "button[data-action='preview']",
     );
@@ -1854,7 +1936,12 @@ export class MarkdownQuickMemoApplication {
       "aria-label",
       enabled ? "Markdown閲覧欄" : "Markdown編集欄",
     );
-    this.editor.focus();
+    for (const control of this.root.querySelectorAll<HTMLButtonElement>("button[data-action]")) {
+      const action = control.dataset.action ?? "";
+      if (DOCUMENT_ACTIONS.has(action) && action !== "retry-save") {
+        control.disabled = !this.activeTab || (enabled && EDIT_ACTIONS.has(action));
+      }
+    }
   }
 
   private async showSettings(): Promise<void> {
@@ -1893,9 +1980,6 @@ export class MarkdownQuickMemoApplication {
     menu.hidden = false;
     this.required("#command-menu").hidden = false;
     this.required("#shortcut-list").hidden = true;
-    for (const button of this.root.querySelectorAll<HTMLButtonElement>("[data-edit-command]")) {
-      button.disabled = this.editor.state.readOnly;
-    }
     this.required<HTMLButtonElement>("button[data-action='more']").setAttribute(
       "aria-expanded",
       String(!menu.hidden),

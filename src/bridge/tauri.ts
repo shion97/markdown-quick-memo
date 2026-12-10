@@ -47,7 +47,7 @@ export interface SessionTab {
 
 export interface WindowSession {
   tabs: SessionTab[];
-  activeTab: number;
+  activeTab: number | null;
   fileTree?: FileTreeSession;
 }
 
