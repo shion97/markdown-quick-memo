@@ -4,7 +4,7 @@ import { ChangeSet, EditorState, Prec, StateEffect, StateField, type ChangeDesc,
 import { EditorView, keymap } from "@codemirror/view";
 import { findMathRanges, type MathRange, type ProtectedRange } from "./math";
 import { closingBrackets, mathBracketPairs } from "./math-brackets";
-import { matchSnippet, matrixNames, visualSnippets } from "./math-snippets";
+import { matchSnippet, matrixNames, snippetFieldPattern, visualSnippets } from "./math-snippets";
 
 type StopGroups = ProtectedRange[][];
 interface TabStops {
@@ -141,7 +141,7 @@ function expand(view: EditorView, from: number, to: number, template: string, ma
   const fields = new Map<number, ProtectedRange[]>();
   let insert = "";
   let previousEnd = 0;
-  for (const mark of template.matchAll(/\$(VISUAL|\d+)(?:\{([^{}]*)\})?/g)) {
+  for (const mark of template.matchAll(snippetFieldPattern)) {
     insert += template.slice(previousEnd, mark.index);
     if (mark[1] === "VISUAL") {
       insert += view.state.sliceDoc(from, to);

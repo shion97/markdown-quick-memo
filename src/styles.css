@@ -3,7 +3,7 @@
   color: var(--text);
   background: var(--app-background);
   font-size: 14px;
-  color-scheme: light dark;
+  color-scheme: light;
   font-synthesis: none;
   --app-background: #f3f4f6;
   --surface: #ffffff;
@@ -38,39 +38,37 @@
   --syntax-variable: #953800;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --app-background: #242a33;
-    --surface: #343b46;
-    --surface-muted: #2b323c;
-    --surface-raised: #343b46;
-    --tabs-background: #2b323c;
-    --control: rgb(255 255 255 / 6%);
-    --control-hover: rgb(255 255 255 / 9%);
-    --control-pressed: rgb(255 255 255 / 4%);
-    --icon-hover: #505050;
-    --text: #edf1f6;
-    --muted: #b1bbc8;
-    --border: #4a5564;
-    --border-strong: #68768a;
-    --accent: #b7c8e2;
-    --accent-hover: #c7d5ea;
-    --accent-pressed: #a2b6d4;
-    --focus-ring: #a8c6ff;
-    --selection: #3d4b5e;
-    --error: #ffb3bd;
-    --error-surface: #492d37;
-    --success: #9bdbbc;
-    --shadow: 0 8px 28px rgb(0 0 0 / 40%), 0 2px 8px rgb(0 0 0 / 24%);
-    --syntax-keyword: #ff7b72;
-    --syntax-string: #a5d6ff;
-    --syntax-constant: #79c0ff;
-    --syntax-comment: #8b949e;
-    --syntax-type: #d2a8ff;
-    --syntax-function: #d2a8ff;
-    --syntax-variable: #ffa657;
-  }
-
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --app-background: #242a33;
+  --surface: #343b46;
+  --surface-muted: #2b323c;
+  --surface-raised: #343b46;
+  --tabs-background: #2b323c;
+  --control: rgb(255 255 255 / 6%);
+  --control-hover: rgb(255 255 255 / 9%);
+  --control-pressed: rgb(255 255 255 / 4%);
+  --icon-hover: #505050;
+  --text: #edf1f6;
+  --muted: #b1bbc8;
+  --border: #4a5564;
+  --border-strong: #68768a;
+  --accent: #b7c8e2;
+  --accent-hover: #c7d5ea;
+  --accent-pressed: #a2b6d4;
+  --focus-ring: #a8c6ff;
+  --selection: #3d4b5e;
+  --error: #ffb3bd;
+  --error-surface: #492d37;
+  --success: #9bdbbc;
+  --shadow: 0 8px 28px rgb(0 0 0 / 40%), 0 2px 8px rgb(0 0 0 / 24%);
+  --syntax-keyword: #ff7b72;
+  --syntax-string: #a5d6ff;
+  --syntax-constant: #79c0ff;
+  --syntax-comment: #8b949e;
+  --syntax-type: #d2a8ff;
+  --syntax-function: #d2a8ff;
+  --syntax-variable: #ffa657;
 }
 
 * {
@@ -88,7 +86,8 @@ body,
 }
 
 button,
-input {
+input,
+select {
   font: inherit;
 }
 
@@ -119,7 +118,7 @@ button:disabled {
   cursor: default;
 }
 
-:where(button, input, [tabindex]):focus-visible {
+:where(button, input, select, [tabindex]):focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
@@ -320,17 +319,24 @@ button.primary:active {
   background: var(--control-hover);
 }
 
-.popover-group + .popover-group {
-  margin-top: 2px;
-  padding-top: 2px;
+#more-menu:has(#command-menu:not([hidden])) {
+  width: 220px;
+}
+
+#command-menu button {
+  width: 100%;
+  min-height: 34px;
+  align-items: center;
+}
+
+#command-menu button[data-action="exit"] {
+  margin-top: 4px;
   border-top: 1px solid var(--border);
 }
 
-.popover-group h2 {
-  margin: 10px 9px 4px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
+.menu-reference h2 {
+  margin: 12px 9px 8px;
+  font-size: 15px;
 }
 
 .shortcut-row span,
@@ -338,7 +344,7 @@ button.primary:active {
   min-width: 0;
 }
 
-.popover kbd {
+:is(.popover, .command-palette, .math-guide-dialog) kbd {
   flex: 0 0 auto;
   padding: 1px 5px;
   border: 1px solid var(--border);
@@ -1034,12 +1040,148 @@ dialog::backdrop {
 }
 
 .settings-dialog {
-  width: min(92vw, 520px);
+  width: min(92vw, 440px);
+  padding: 20px;
 }
 
-.settings-dialog form {
+.command-palette {
+  width: min(92vw, 480px);
+  margin-block: min(10vh, 64px) auto;
+  padding: 16px;
+  font-size: 12px;
+}
+
+.command-palette::backdrop { background: transparent; }
+
+:is(.command-palette, .math-guide-dialog) header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.command-palette header {
+  margin-bottom: 10px;
+}
+
+.command-palette h2 { margin: 0; font-size: 13px; }
+
+button.dialog-dismiss {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+button.dialog-dismiss:hover { background: transparent; color: var(--accent); }
+.dialog-dismiss .window-control-icon { width: 15px; height: 15px; }
+
+:is(.command-palette, .math-guide-dialog) input {
+  width: 100%;
+  padding: 9px 10px;
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--control);
+}
+
+:is(.command-palette, .math-guide-dialog) input::placeholder { color: var(--muted); }
+
+#command-results {
+  max-height: min(52vh, 340px);
+  margin: 10px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+#command-results:empty { margin: 0; }
+
+#command-results li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  padding: 6px 9px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+#command-results li[aria-selected="true"] { background: var(--selection); }
+#command-results li:hover { box-shadow: inset 0 0 0 1px var(--border-strong); }
+.command-palette kbd { white-space: nowrap; font-size: 11px; }
+#command-empty { margin: 12px 0 4px; color: var(--muted); }
+
+.math-guide-dialog {
+  width: min(94vw, 760px);
+  height: min(88vh, 620px);
+  padding: 16px;
+}
+
+.math-guide-layout {
   display: grid;
-  gap: 14px;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  gap: 10px;
+  height: 100%;
+}
+
+.math-guide-dialog h2 { margin: 0; font-size: 16px; }
+.math-guide-dialog details { font-size: 12px; color: var(--muted); }
+.math-guide-dialog summary { cursor: pointer; width: fit-content; }
+.math-guide-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.math-guide-results {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  border-block: 1px solid var(--border);
+}
+
+.math-guide-table {
+  width: 100%;
+  border-spacing: 0;
+  font-size: 13px;
+}
+
+.math-guide-table :is(th, td) {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+}
+
+.math-guide-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-muted);
+  white-space: nowrap;
+}
+
+.math-guide-table tbody th { width: 24%; font-weight: 400; }
+.math-guide-table td:last-child { width: 1%; white-space: nowrap; color: var(--muted); }
+.math-guide-table code {
+  font-family: Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.math-guide-note { display: block; color: var(--muted); font-size: 12px; }
+.math-guide-status { margin: 0; color: var(--muted); font-size: 12px; }
+
+.settings-fields {
+  display: grid;
+  gap: 16px;
+  margin-block: 18px;
 }
 
 .settings-dialog h2,
@@ -1047,12 +1189,24 @@ dialog::backdrop {
   margin: 0;
 }
 
-.settings-dialog label {
+.settings-dialog h2 { font-size: 18px; }
+
+.settings-field {
   display: grid;
   gap: 6px;
 }
 
-.settings-dialog input {
+.settings-field label { font-weight: 600; }
+
+.hotkey-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.hotkey-controls .primary { color: var(--app-background); }
+
+.settings-dialog :is(input, select) {
   width: 100%;
   padding: 9px 10px;
   color: var(--text);
@@ -1478,7 +1632,6 @@ dialog::backdrop {
 .file-tree-row .file-tree-chevron { width: 12px; color: var(--muted); }
 .file-tree-row[aria-expanded="true"] .file-tree-chevron { transform: rotate(90deg); }
 .file-tree-row.file-tree-file { padding-inline-start: 22px; }
-.file-tree-status,
 .file-tree-notice {
   margin: 0;
   padding: 5px 7px;
@@ -1489,7 +1642,6 @@ dialog::backdrop {
 .file-tree-notice { white-space: pre-line; }
 .file-tree-notice.is-error { color: var(--error); }
 .file-tree-notice:empty { padding: 0; }
-#file-tree:not(:empty) + .file-tree-empty { display: none; }
 .file-tree-form fieldset {
   display: flex;
   flex-wrap: wrap;
@@ -1610,13 +1762,7 @@ dialog::backdrop {
 }
 .save-error span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .save-error button { flex: 0 0 auto; }
-.save-error[hidden], #command-menu[hidden], #shortcut-list[hidden] { display: none; }
-#command-menu { display: flex; flex-direction: column; min-height: 0; max-height: calc(100vh - 96px); }
-.menu-scroll { overflow-y: auto; min-height: 0; }
-.menu-footer { flex: 0 0 auto; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); }
-.menu-footer button, .popover-group button { width: 100%; }
-#shortcut-list { overflow-y: auto; }
-#shortcut-list h2 { margin: 14px 9px 8px; font-size: 14px; }
+.save-error[hidden] { display: none; }
 .shortcut-row { color: var(--muted); flex-wrap: wrap; }
 .popover kbd { white-space: nowrap; }
 .statusbar {
@@ -1642,8 +1788,7 @@ dialog::backdrop {
   color: var(--muted);
   pointer-events: none;
 }
-.empty-hint p { margin: 0 0 12px; color: var(--text); font: 24px/1.5 "Yu Mincho", serif; }
-.empty-hint span { font-size: 14px; line-height: 1.75; }
+.empty-hint p { margin: 0; color: var(--text); font: 24px/1.5 "Yu Mincho", serif; }
 .empty-hint[hidden] { display: none; }
 .no-document {
   position: absolute;
@@ -1651,16 +1796,13 @@ dialog::backdrop {
   display: grid;
   align-content: center;
   justify-items: center;
-  gap: 16px;
   padding: 24px;
   text-align: center;
 }
-.no-document h2 { margin: 0; color: var(--text); font: 24px/1.5 "Yu Mincho", serif; }
 .no-document-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .no-document-actions button.primary { color: var(--app-background); }
 .no-document[hidden],
 .save-status[hidden] { display: none; }
-.outline-empty { margin: 8px; color: var(--muted); font-size: 13px; line-height: 1.75; }
 .workspace.tabs-closed { padding-left: 0; }
 .workspace.tabs-closed .tabs-panel { display: none; }
 .workspace.tabs-open .tabs-panel { width: min(var(--tabs-width, 240px), calc(100% - 32px)); padding-inline: 12px; }
@@ -1683,7 +1825,7 @@ dialog::backdrop {
 .workspace.panel-resizing * { cursor: col-resize; user-select: none; }
 .workspace.panel-resizing :is(.tabs-panel, .outline-panel) { transition: none; }
 ::selection { color: var(--text); background: var(--selection); }
-:where(.cm-scroller, .tabs-panel, .outline-list, .menu-scroll, #shortcut-list) {
+:where(.cm-scroller, .tabs-panel, .outline-list, #more-menu) {
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }

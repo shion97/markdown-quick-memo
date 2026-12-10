@@ -66,35 +66,44 @@ export const visualSnippets: Readonly<Record<string, string>> = {
   K: "\\cancelto{$0}{$VISUAL}$1", S: "\\sqrt{$VISUAL}",
 };
 
+export const snippetFieldPattern = /\$(VISUAL|\d+)(?:\{([^{}]*)\})?/g;
+
 interface Snippet {
   length: number;
   template: string;
 }
 
-type Rule = [pattern: RegExp, replacement: (...captures: string[]) => string];
+type Rule = [pattern: RegExp, replacement: (...captures: string[]) => string, example: string, note: string];
 
 const autoRules: Rule[] = [
   [new RegExp("(\\\\(?:" + greekPattern + ")|(?<![\\\\A-Za-z])[A-Za-z])(?:,\\.|\\.,)$"),
-    variable => variable.startsWith("\\") ? "\\boldsymbol{" + variable + "}" : "\\mathbf{" + variable + "}"],
+    variable => variable.startsWith("\\") ? "\\boldsymbol{" + variable + "}" : "\\mathbf{" + variable + "}",
+    "x,.", "変数やギリシャ文字の後に ,. または .,"],
   [new RegExp("(\\\\(?:" + spacedCommands.join("|") + "))([A-Za-z])$"), (command, suffix) =>
     [...spacedCommands, ...longerCommands].some(name => name.startsWith(command.slice(1) + suffix))
-      ? "" : command + " " + suffix],
+      ? "" : command + " " + suffix, "\\alphax", "一部の LaTeX コマンドに英字が続くときの空白補完"],
 ];
 
 const manualRules: Rule[] = [
-  [/(?<!\\)(?:\\)?([xy])([inj])\2$/, (variable, index) => variable + "_{" + index + "}"],
-  [/(?<![\\\w])(\d)rt$/, degree => "\\sqrt[" + degree + "]{$0}$1"],
-  [/(?<![\\\w])par(\d)$/, degree => "\\frac{\\partial^{" + degree + "} $0{y}}{\\partial $1{x}^{" + degree + "}} $2"],
-  [/(?<![\\\w])pa([A-Za-z])([A-Za-z])$/, (numerator, denominator) => "\\frac{\\partial " + numerator + "}{\\partial " + denominator + "} "],
+  [/(?<!\\)(?:\\)?([xy])([inj])\2$/, (variable, index) => variable + "_{" + index + "}",
+    "\\xii", "x または y の後に ii・nn・jj。先頭の \\ は省略可"],
+  [/(?<![\\\w])(\d)rt$/, degree => "\\sqrt[" + degree + "]{$0}$1", "3rt", "1 桁の数 + rt で n 乗根"],
+  [/(?<![\\\w])par(\d)$/, degree => "\\frac{\\partial^{" + degree + "} $0{y}}{\\partial $1{x}^{" + degree + "}} $2",
+    "par2", "par + 1 桁の数で高階偏微分"],
+  [/(?<![\\\w])pa([A-Za-z])([A-Za-z])$/, (numerator, denominator) => "\\frac{\\partial " + numerator + "}{\\partial " + denominator + "} ",
+    "payx", "pa + 英字 2 文字で偏微分"],
   [/(\\)?([A-Za-z]+)(\d+)$/, (slash, variable, digits) => slash && !greek.includes(variable)
-    ? slash + variable + " " + digits : (slash ?? "") + variable + "_{" + digits + "}"],
+    ? slash + variable + " " + digits : (slash ?? "") + variable + "_{" + digits + "}", "x34", "英字の後に数字で添字"],
   [new RegExp("((?:\\\\(?:" + accents.join("|") + ")\\{){0,2}(?:\\\\(?:" + greekPattern + ")|[A-Za-z])\\}{0,2})(?:_\\{(\\d+)\\})?(\\d+)$"),
-    (variable, previous, digits) => variable + "_{" + (previous ?? "") + digits + "}"],
+    (variable, previous, digits) => variable + "_{" + (previous ?? "") + digits + "}",
+    "x_{3}4", "ギリシャ文字、アクセント付きの変数、既存の添字にも対応"],
   [new RegExp("(?<![\\\\A-Za-z])(\\\\(?:" + greekPattern + ") |[A-Za-z])(ddot|hat|bar|dot|tilde|und|vec)$"),
-    (variable, accent) => "\\" + (accent === "und" ? "underline" : accent) + "{" + variable.trimEnd() + "}"],
+    (variable, accent) => "\\" + (accent === "und" ? "underline" : accent) + "{" + variable.trimEnd() + "}",
+    "xhat", "変数の後に ddot・hat・bar・dot・tilde・und・vec"],
   [new RegExp("(\\\\(?:" + [...greek, ...symbols].join("|") + ")) (sr|cb|rd)$"),
-    (command, power) => command + (power === "rd" ? "^{$0}$1" : power === "sr" ? "^{2}" : "^{3}")],
-  [/(n?)e\\xi sts$/, negative => "\\" + negative + "exists"],
+    (command, power) => command + (power === "rd" ? "^{$0}$1" : power === "sr" ? "^{2}" : "^{3}"),
+    "\\alpha sr", "ギリシャ文字や記号の後に空白 + sr・cb・rd"],
+  [/(n?)e\\xi sts$/, negative => "\\" + negative + "exists", "e\\xi sts", "先頭に n を付けると \\nexists"],
 ];
 
 function matchRules(before: string, rules: Rule[]): Snippet | undefined {
@@ -115,10 +124,13 @@ function environment(name: string, display: boolean, unnamed = false): string {
 
 const manualEntries = Object.entries(manual).sort(([left], [right]) => right.length - left.length);
 const automaticEntries = Object.entries(automatic);
+const environmentTriggers = ["beg", "pmat", "bmat", "Bmat", "vmat", "Vmat", "matrix", "cases", "align", "array"];
+const identityTriggers = Array.from("123456789", size => "iden" + size);
+const environmentAbbreviations = new Set([...environmentTriggers, ...identityTriggers]);
 
 export function matchSnippet(before: string, display: boolean, auto: boolean): Snippet | undefined {
-  const environmentMatch = !auto && /(?<![\\\w])(beg|[pbBvV]mat|matrix|cases|align|array|iden[1-9])$/.exec(before);
-  if (environmentMatch) {
+  const environmentMatch = !auto && /(?<![\\\w])[A-Za-z][A-Za-z\d]*$/.exec(before);
+  if (environmentMatch && environmentAbbreviations.has(environmentMatch[0])) {
     const trigger = environmentMatch[0];
     let template: string;
     if (trigger.startsWith("iden")) {
@@ -145,4 +157,42 @@ export function matchSnippet(before: string, display: boolean, auto: boolean): S
   });
   if (entry && (!rule || entry[0].length >= rule.length)) return { length: entry[0].length, template: entry[1] };
   return rule;
+}
+
+export interface MathSnippetReference {
+  trigger: string;
+  expansion: string;
+  key: "Tab" | "自動" | "選択中";
+  note?: string;
+}
+
+function formatTemplate(template: string): string {
+  return template.replace(snippetFieldPattern, (_match, field: string, initial?: string) =>
+    field === "VISUAL" ? "選択範囲" : initial ?? "",
+  ).trim();
+}
+
+export function mathSnippetReference(): MathSnippetReference[] {
+  const entries = (definitions: [string, string][], key: MathSnippetReference["key"]): MathSnippetReference[] =>
+    definitions.map(([trigger, template]) => ({ trigger, expansion: formatTemplate(template), key }));
+  const rules = (definitions: Rule[], key: MathSnippetReference["key"]): MathSnippetReference[] =>
+    definitions.map(rule => ({
+      trigger: rule[2], expansion: formatTemplate(matchRules(rule[2], [rule])!.template), key, note: rule[3],
+    }));
+  return [
+    { trigger: "mk", expansion: "$…$  インライン数式", key: "Tab", note: "本文" },
+    { trigger: "dm", expansion: "$$…$$  独立数式", key: "Tab", note: "行末" },
+    ...entries(Object.entries(manual), "Tab"),
+    ...environmentTriggers.map(trigger => ({
+      trigger, expansion: formatTemplate(matchSnippet(trigger, true, false)!.template), key: "Tab" as const,
+    })),
+    ...identityTriggers.map(trigger => {
+      const size = trigger.at(-1);
+      return { trigger, expansion: `${size} × ${size} の単位行列（\\begin{pmatrix}）`, key: "Tab" as const };
+    }),
+    ...entries(automaticEntries, "自動"),
+    ...rules(manualRules, "Tab"),
+    ...rules(autoRules, "自動"),
+    ...entries(Object.entries(visualSnippets), "選択中"),
+  ];
 }

@@ -310,32 +310,11 @@ describe("MarkdownQuickMemoApplication", () => {
     );
 
     const menuActions = Array.from(
-      root.querySelectorAll<HTMLButtonElement>("#more-menu button"),
+      root.querySelectorAll<HTMLButtonElement>("#command-menu button"),
       (button) => button.dataset.action,
     );
-    expect(menuActions).toEqual(expect.arrayContaining([
-      "new",
-      "open",
-      "new-tab",
-      "open-tab",
-      "close-tab",
-      "save",
-      "save-as",
-      "rename",
-      "reveal",
-      "export-pdf",
-      "undo", "redo", "search", "insert-table", "bold", "italic", "strike",
-      "toggle-tabs", "toggle-outline", "shortcuts", "commands",
-      "preview",
-      "opacity",
-      "hide",
-      "exit",
-      "settings",
-    ]));
-    expect(root.querySelector("#more-menu")?.textContent).toContain(
-      "Ctrl+P",
-    );
-    const shortcutText = root.querySelector("#more-menu")?.textContent ?? "";
+    expect(menuActions).toEqual(["shortcuts", "math-help", "settings", "exit"]);
+    const shortcutText = root.querySelector("#shortcut-list")?.textContent ?? "";
     for (const shortcut of [
       "Ctrl+Alt+M",
       "Ctrl+Shift+S",
