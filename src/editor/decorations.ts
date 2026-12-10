@@ -12,6 +12,7 @@ import {
   type MathRange,
   type ProtectedRange,
 } from "./math";
+import { mathBracketPairs } from "./math-brackets";
 import { parseQuotePrefix } from "./quote-prefix";
 import { markdownLink } from "./links";
 import { findTable, tableBreakRanges, tableFromLine, tableRowRanges, type TableAlignment } from "./tables";
@@ -775,6 +776,33 @@ function displayMathGapDecorations(
   return results;
 }
 
+const MATH_BRACKET_COLORS = 3;
+
+function mathBracketDecorations(state: EditorState, math: MathRange): DecorationEntry[] {
+  const start = math.from + math.openDelimiter.length;
+  const end = math.to - math.closeDelimiter.length;
+  const marker = (from: number, to: number, className: string): DecorationEntry => ({
+    from, to, allowOverlap: true, decoration: Decoration.mark({ class: className }),
+  });
+  const entries = [
+    marker(math.from, start, "mqm-math-delimiter"),
+    marker(end, math.to, "mqm-math-delimiter"),
+  ];
+  const cursor = state.selection.main.empty ? state.selection.main.head - start : -1;
+  const pairs = mathBracketPairs(math.expression);
+  const active = pairs.find(({ open, close }) =>
+    open.from <= cursor && cursor <= open.to || close.from <= cursor && cursor <= close.to,
+  );
+  for (const pair of pairs) {
+    const color = "mqm-math-bracket-depth-" + pair.depth % MATH_BRACKET_COLORS;
+    const className = "mqm-math-bracket " + color + (pair === active ? " mqm-math-bracket-active" : "");
+    for (const bracket of [pair.open, pair.close]) {
+      entries.push(marker(start + bracket.from, start + bracket.to, className));
+    }
+  }
+  return entries;
+}
+
 export function buildDecorations(state: EditorState): DecorationSet {
   const entries: DecorationEntry[] = [];
   const segment = documentSegment(state);
@@ -844,6 +872,7 @@ export function buildDecorations(state: EditorState): DecorationSet {
         to: math.to,
         decoration: Decoration.mark({ class: "mqm-decoration-source mqm-math-source" }),
       });
+      entries.push(...mathBracketDecorations(state, math));
       continue;
     }
     entries.push({

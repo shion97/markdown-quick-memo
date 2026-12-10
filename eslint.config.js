@@ -9,6 +9,7 @@ export default [
       "dist/**",
       "dist-web/**",
       "node_modules/**",
+      "sample/**",
       "src-tauri/target/**",
     ],
   },
