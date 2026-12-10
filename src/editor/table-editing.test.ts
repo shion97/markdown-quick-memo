@@ -91,7 +91,7 @@ describe("表の編集", () => {
 
   it.each([
     ["ArrowRight", "値", 1, "名前", 0],
-    ["ArrowLeft", "別名", 0, "名前", 2],
+    ["ArrowLeft", "別名", 0, "2", 1],
     ["ArrowUp", "2", 0, "値", 0],
     ["ArrowRight", "項目", 2, "値", 0],
     ["ArrowLeft", "値", 0, "項目", 2],
@@ -112,6 +112,29 @@ describe("表の編集", () => {
       expect(view.state.doc.toString()).toBe(text);
     },
   );
+
+  it.each([
+    ["ArrowRight", "前文".length, "項目", 0, "| X項目 |"],
+    ["ArrowLeft", ("前文\n" + source + "\n").length, "10", 2, "| 10X |"],
+  ] as const)("表の外から%sで最寄りの端のセルに入り、そのまま入力できる", (key, position, word, offset, expected) => {
+    const text = "前文\n" + source + "\n後文";
+    const view = create(text, position);
+    expect(press(view, key)).toBe(true);
+    const head = view.state.selection.main.head;
+    expect(head).toBe(text.indexOf(word) + offset);
+    view.dispatch({ changes: { from: head, insert: "X" }, selection: { anchor: head + 1 }, userEvent: "input.type" });
+    expect(view.state.doc.toString()).toContain(expected);
+    expect(findTable(view.state, "前文\n".length)?.columns).toBe(2);
+  });
+
+  it("セル末尾に入力するとキャレットは入力した文字の側に留まる", () => {
+    const position = source.indexOf("項目") + "項目".length;
+    const view = create(source, position);
+    view.dispatch({ changes: { from: position, insert: "X" }, selection: { anchor: position + 1 }, userEvent: "input.type" });
+    expect(view.state.doc.toString()).toBe(source.replace("項目", "項目X"));
+    expect(view.state.selection.main.head).toBe(position + 1);
+    expect(view.state.selection.main.assoc).toBe(-1);
+  });
 
   it.each(["項目", "名前", "別名"])("%sの先頭でBackspaceしても構造を削除しない", text => {
     const view = create(source, source.indexOf(text));
