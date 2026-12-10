@@ -3,6 +3,7 @@ dist-web/
 node_modules/
 src-tauri/target/
 src-tauri/gen/
+sample/
 
 # Local secrets
 .env
@@ -14,11 +15,10 @@ src-tauri/gen/
 .codex/
 .idea/
 .vscode/
-
+.impeccable
 # Local workflow artifacts
-HANDOFF/
-Fix_AND_AddFunction.md
-
+AGENTS.md
+.pnpm-store/
 # Windows-local files
 *.lnk
 Thumbs.db
