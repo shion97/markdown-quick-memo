@@ -104,7 +104,7 @@ const japaneseSearchPhrases: Record<string, string> = {
   "on line": "行",
 };
 
-function toggleSearchPanel(view: EditorView): boolean {
+export function toggleSearchPanel(view: EditorView): boolean {
   return searchPanelOpen(view.state)
     ? closeSearchPanel(view)
     : openSearchPanel(view);

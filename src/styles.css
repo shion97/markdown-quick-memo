@@ -339,24 +339,47 @@ button.primary:active {
   font-size: 15px;
 }
 
-#math-guide h3 {
+#math-guide h3,
+.math-guide-table caption {
   margin: 14px 9px 4px;
   font-size: 13px;
+  font-weight: 600;
+  text-align: start;
 }
 
-#math-guide p {
+.math-guide-keys {
   margin: 0 9px 10px;
+  padding: 0;
+  list-style: none;
   color: var(--muted);
   font-size: 13px;
-  line-height: 1.7;
+  line-height: 1.85;
 }
+
+.math-guide-table {
+  width: calc(100% - 18px);
+  margin-inline: 9px;
+  border-collapse: collapse;
+  font-size: 13px;
+  text-align: start;
+}
+
+.math-guide-table caption { margin-inline: 0; }
+.math-guide-table thead { background: var(--surface-muted); }
+.math-guide-table :is(th, td) {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+}
+.math-guide-table tbody th { font-weight: 400; }
 
 .shortcut-row span,
 .popover button span {
   min-width: 0;
 }
 
-.popover kbd {
+:is(.popover, .command-palette) kbd {
   flex: 0 0 auto;
   padding: 1px 5px;
   border: 1px solid var(--border);
@@ -1055,6 +1078,61 @@ dialog::backdrop {
   width: min(92vw, 440px);
   padding: 20px;
 }
+
+.command-palette {
+  width: min(92vw, 480px);
+  margin-block: min(10vh, 64px) auto;
+  padding: 16px;
+}
+
+.command-palette header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.command-palette h2 { margin: 0; font-size: 16px; }
+
+.command-palette input {
+  width: 100%;
+  padding: 9px 10px;
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--control);
+}
+
+.command-palette input::placeholder { color: var(--muted); }
+
+#command-results {
+  max-height: min(52vh, 340px);
+  margin: 10px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+#command-results:empty { margin: 0; }
+
+#command-results li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  padding: 6px 9px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+#command-results li[aria-selected="true"] { background: var(--selection); }
+#command-results li:hover { box-shadow: inset 0 0 0 1px var(--border-strong); }
+.command-palette kbd { white-space: nowrap; }
+#command-empty { margin: 12px 0 4px; color: var(--muted); }
 
 .settings-fields {
   display: grid;

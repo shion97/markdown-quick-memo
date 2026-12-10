@@ -26,8 +26,8 @@ function setup(content = "", path: string | null = null) {
   const button = (action: string) => root.querySelector<HTMLButtonElement>(`button[data-action='${action}']`)!;
   return { app, root, button, view: app.activeTab.editor };
 }
-function key(target: HTMLElement, value: string, ctrlKey = false) {
-  target.dispatchEvent(new KeyboardEvent("keydown", { key: value, ctrlKey, bubbles: true, cancelable: true }));
+function key(target: HTMLElement, value: string, ctrlKey = false, shiftKey = false) {
+  target.dispatchEvent(new KeyboardEvent("keydown", { key: value, ctrlKey, shiftKey, bubbles: true, cancelable: true }));
 }
 if (!window.Range.prototype.getClientRects) Object.defineProperty(window.Range.prototype, "getClientRects", { value: () => [] });
 afterEach(() => {
@@ -201,9 +201,12 @@ describe("UI/UX改善", () => {
     button("math-help").click();
     const guide = root.querySelector<HTMLElement>("#math-guide")!;
     expect(guide.hidden).toBe(false);
-    for (const example of ["mk", "dm", "@a", "//", "pmat", "Shift+Tab", "Backspace"]) {
-      expect(guide.textContent).toContain(example);
+    const abbreviations = Array.from(guide.querySelectorAll("table tbody tr"), row => row.textContent);
+    for (const [trigger, expansion] of [["mk", "インライン"], ["dm", "独立数式"], ["@a", "α"], ["//", "分数"], ["pmat", "行列"]] as const) {
+      expect(abbreviations.some(row => row?.includes(trigger) && row.includes(expansion))).toBe(true);
     }
+    expect(guide.textContent).toContain("Shift+Tab");
+    expect(guide.textContent).toContain("Backspace");
     key(document.activeElement as HTMLElement, "Escape");
     expect(root.querySelector<HTMLElement>("#more-menu")?.hidden).toBe(true);
     expect(document.activeElement).toBe(button("more"));
@@ -222,6 +225,48 @@ describe("UI/UX改善", () => {
     key(view.contentDOM, "b", true);
     expect(view.state.doc.toString()).toBe("本文");
     expect(root.querySelector("#navigation-status")?.textContent).toBe("");
+  });
+
+  it("Ctrl+Shift+Pから操作名やショートカットで絞り込み、キーとクリックで実行できる", () => {
+    const { root, view } = setup("本文");
+    const palette = root.querySelector<HTMLDialogElement>("#command-palette")!;
+    expect(palette).not.toBeNull();
+    Object.assign(palette, {
+      showModal: () => { palette.open = true; },
+      close: () => { palette.open = false; },
+    });
+    const query = palette.querySelector<HTMLInputElement>("#command-query")!;
+    const options = () => Array.from(palette.querySelectorAll<HTMLElement>("[role='option']"));
+    const search = (value: string) => {
+      query.value = value;
+      query.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    view.dispatch({ selection: { anchor: 0, head: 2 } });
+    key(view.contentDOM, "P", true, true);
+    expect(palette.open).toBe(true);
+    expect(document.activeElement).toBe(query);
+    search("保存");
+    expect(options().length).toBeGreaterThan(1);
+    key(query, "ArrowDown");
+    expect(query.getAttribute("aria-activedescendant")).toBe(options()[1]!.id);
+    search("Ｃｔｒｌ＋Ｂ");
+    expect(options()).toHaveLength(1);
+    query.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }));
+    expect(palette.open).toBe(true);
+    key(query, "Enter");
+    expect(palette.open).toBe(false);
+    expect(view.state.doc.toString()).toBe("**本文**");
+
+    key(view.contentDOM, "P", true, true);
+    search("閲覧モード");
+    options()[0]!.click();
+    expect(view.state.readOnly).toBe(true);
+    key(view.contentDOM, "P", true, true);
+    search("太字");
+    expect(options()).toHaveLength(0);
+    expect(palette.querySelector("#command-empty")?.textContent).toBe("該当する操作はありません。");
+    key(query, "Escape");
+    expect(palette.open).toBe(false);
   });
 
   it("設定でホットキーを変更でき、選んだテーマをすぐ適用して記憶する", async () => {

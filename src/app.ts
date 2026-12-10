@@ -1,4 +1,5 @@
 import type { EditorView } from "@codemirror/view";
+import { redo, undo } from "@codemirror/commands";
 import { insertMarkdownTable } from "./editor/table-editing";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
@@ -21,6 +22,7 @@ import {
   setPreviewOnly,
   serializeEditor,
   restoreEditor,
+  toggleSearchPanel,
 } from "./editor/editor";
 import {
   buildOutlineTree,
@@ -33,6 +35,7 @@ import {
 import { RevisionTracker } from "./editor/revision";
 import { markdownTargetAt } from "./editor/links";
 import { FileTree } from "./file-tree";
+import { CommandPalette, type PaletteCommand } from "./command-palette";
 
 const DEFAULT_TITLE = "Markdown Quick Memo";
 const THEME_STORAGE_KEY = "markdown-quick-memo:theme";
@@ -44,7 +47,11 @@ const MIN_EDITOR_WIDTH = 560;
 const MIN_TABS_SECTION_HEIGHT = 44;
 const MIN_FILE_TREE_HEIGHT = 115;
 const SIDEBAR_RESIZE_STEP = 16;
-const DOCUMENT_ACTIONS = new Set(["retry-save", "preview", "toggle-outline"]);
+const EDIT_ACTIONS = new Set(["undo", "redo", "insert-table", "bold", "italic", "strike"]);
+const DOCUMENT_ACTIONS = new Set([
+  "retry-save", "preview", "toggle-outline", "close-tab", "save", "save-as",
+  "rename", "reveal", "export-pdf", "search", ...EDIT_ACTIONS,
+]);
 const DOCUMENT_SHORTCUTS = new Set(["l", "m", "s", "r", "e", "p", "x", "b", "i", "t"]);
 const NEW_FILE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V4h9l5 5v11H5Zm9-16v5h5m-7 3v5m-2.5-2.5h5"/></svg>';
 const OPEN_FOLDER_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5h7l2 2h8v3M3 19l4-9h15l-4 9H3Z"/></svg>';
@@ -138,6 +145,7 @@ export class MarkdownQuickMemoApplication {
   private readonly imageDialog: HTMLDialogElement;
   private readonly imageElement: HTMLImageElement;
   private readonly settingsDialog: HTMLDialogElement;
+  private readonly commandPalette: CommandPalette;
   private readonly hotkeyInput: HTMLInputElement;
   private readonly hotkeyStatus: HTMLElement;
   private suppressChanges = false;
@@ -165,6 +173,7 @@ export class MarkdownQuickMemoApplication {
     this.imageDialog = this.requiredDialog("#image-dialog");
     this.imageElement = this.requiredImage("#preview-image");
     this.settingsDialog = this.requiredDialog("#settings-dialog");
+    this.commandPalette = new CommandPalette(this.requiredDialog("#command-palette"), (action) => { void this.runAction(action); });
     this.hotkeyInput = this.requiredInput("#hotkey-input");
     this.hotkeyStatus = this.required("#hotkey-status");
     this.createTab();
@@ -663,6 +672,7 @@ export class MarkdownQuickMemoApplication {
                 ["保存 / 名前を付けて保存", "Ctrl+S / Ctrl+Shift+S"],
                 ["ファイル名を変更 / 保存先を開く", "Ctrl+R / Ctrl+E"],
                 ["PDFへ書き出す", "Ctrl+P"],
+                ["コマンドパレットを開く", "Ctrl+Shift+P"],
                 ["元に戻す / やり直す", "Ctrl+Z / Ctrl+Y"],
                 ["検索 / 表を挿入", "Ctrl+F / Ctrl+T"],
                 ["太字 / 斜体", "Ctrl+B / Ctrl+I"], ["取り消し線", "Ctrl+X"],
@@ -680,16 +690,32 @@ export class MarkdownQuickMemoApplication {
             <section id="math-guide" class="menu-reference" data-menu-page="math-help" aria-labelledby="math-guide-heading" hidden>
               <button data-action="commands"><span>メニューに戻る</span></button>
               <h2 id="math-guide-heading">数式入力補助</h2>
-              <h3>数式を始める</h3>
-              <p><code>mk</code> + <kbd>Tab</kbd> でインライン数式、行末の <code>dm</code> + <kbd>Tab</kbd> で独立数式を挿入します。</p>
-              <h3>略語を展開する</h3>
-              <p>数式内で略語の後に <kbd>Tab</kbd> を押します。<code>@a</code> は α、<code>sq</code> は平方根、<code>//</code> は分数、<code>x34</code> は添字付きの x、<code>dint</code> は定積分、<code>pmat</code> は丸括弧付き行列に展開します。</p>
-              <h3>入力欄や行列を移動する</h3>
-              <p><kbd>Tab</kbd> / <kbd>Shift+Tab</kbd> で入力欄を移動します。行列では <kbd>Tab</kbd> で列、<kbd>Enter</kbd> で行を追加し、<kbd>Shift+Enter</kbd> で行列を抜けます。入力欄がないときは <kbd>Shift+Tab</kbd> で閉じ括弧の後ろや数式の外へ進みます。</p>
-              <h3>選択範囲を囲む</h3>
-              <p>数式内で範囲を選択し、<kbd>S</kbd> で平方根、<kbd>U</kbd> / <kbd>O</kbd> で下／上のブレース、<kbd>B</kbd> で下付き注記、<kbd>C</kbd> / <kbd>K</kbd> で取り消し線／値付き取り消し線を付けます。</p>
-              <h3>括弧と区切りを編集する</h3>
-              <p>対応する括弧は同じ色で表示され、キャレットに隣接する組が強調されます。空の数式内で <kbd>Backspace</kbd> を押すと両側の区切りを削除します。</p>
+              <ul class="math-guide-keys">
+                <li>略語を展開 <kbd>Tab</kbd></li>
+                <li>入力欄を移動 <kbd>Tab</kbd> / <kbd>Shift+Tab</kbd></li>
+                <li>行列に列・行を追加 <kbd>Tab</kbd> / <kbd>Enter</kbd></li>
+                <li>行列を抜ける <kbd>Shift+Enter</kbd></li>
+                <li>入力欄がなければ閉じ括弧や式の外へ <kbd>Shift+Tab</kbd></li>
+                <li>空の数式を削除 <kbd>Backspace</kbd></li>
+              </ul>
+              <table class="math-guide-table">
+                <caption>よく使う略語</caption>
+                <thead><tr><th scope="col">略語</th><th scope="col">展開結果</th></tr></thead>
+                <tbody>
+                  ${[
+                    ["mk", "インライン数式"], ["dm（行末）", "独立数式"],
+                    ["@a / @b / @g / @t", "α / β / γ / θ"],
+                    ["sq / //", "平方根 / 分数"], ["x34 / sr / cb", "x の添字 34 / 2 乗 / 3 乗"],
+                    ["dint / lim", "定積分 / 極限"], ["rm / bf / cal", "立体 / 太字 / カリグラフィー"],
+                    ["pmat / bmat", "丸括弧 / 角括弧付きの行列"], ["cases", "場合分け"],
+                  ].map(([trigger, expansion]) => `<tr><th scope="row"><code>${trigger}</code></th><td>${expansion}</td></tr>`).join("")}
+                </tbody>
+              </table>
+              <h3>数式内で範囲を選んで押す</h3>
+              <ul class="math-guide-keys">
+                <li><kbd>S</kbd> 平方根、<kbd>U</kbd> / <kbd>O</kbd> 下・上ブレース</li>
+                <li><kbd>B</kbd> 下付き注記、<kbd>C</kbd> 取り消し線、<kbd>K</kbd> 値付き取り消し線</li>
+              </ul>
             </section>
           </div>
         </header>
@@ -783,6 +809,17 @@ export class MarkdownQuickMemoApplication {
           <form method="dialog"><button>閉じる</button></form>
         </div>
       </dialog>
+      <dialog id="command-palette" class="command-palette" aria-labelledby="command-palette-heading">
+        <header>
+          <h2 id="command-palette-heading">コマンドパレット</h2>
+          <form method="dialog"><button>閉じる</button></form>
+        </header>
+        <input id="command-query" type="text" autocomplete="off" aria-label="操作を検索"
+          role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="command-results"
+          placeholder="操作名やショートカットを入力" />
+        <ul id="command-results" role="listbox" aria-label="検索結果"></ul>
+        <p id="command-empty" role="status" hidden>該当する操作はありません。</p>
+      </dialog>
     `;
   }
 
@@ -798,6 +835,10 @@ export class MarkdownQuickMemoApplication {
     this.root.addEventListener(
       "keydown",
       (event) => {
+        if (event.target instanceof HTMLElement && event.target.closest("dialog")) {
+          if (!this.operationPending && !this.exitLocked) void this.handleShortcut(event);
+          return;
+        }
         if (this.handleMenuKey(event)) return;
         if (this.handleTabShortcut(event)) return;
         this.handleOutlineNavigationShortcut(event);
@@ -892,6 +933,7 @@ export class MarkdownQuickMemoApplication {
   private async runAction(action: string): Promise<void> {
     if (this.operationPending || this.exitLocked) return;
     if (!this.activeTab && DOCUMENT_ACTIONS.has(action)) return;
+    if (this.activeTab?.editor.state.readOnly && EDIT_ACTIONS.has(action)) return;
     if (action === "shortcuts" || action === "math-help" || action === "commands") {
       this.showMenuPage(action);
       this.menuButtons()[0]?.focus();
@@ -905,8 +947,24 @@ export class MarkdownQuickMemoApplication {
       new: () => this.performOperation(() => this.newDocument()),
       open: () => this.performOperation(() => this.openDocument()),
       "new-tab": () => this.performOperation(() => this.newTab()),
+      "open-tab": () => this.performOperation(() => this.openDocument(true)),
+      "close-tab": () => this.performOperation(() => this.closeTab()),
+      save: async () => { await this.saveDocument(false); },
+      "save-as": async () => { await this.saveDocument(true); },
       "retry-save": async () => { await this.saveDocument(false); },
+      rename: () => this.performOperation(() => this.renameDocument()),
+      reveal: () => this.revealDocument(),
+      "export-pdf": () => this.performOperation(() => this.exportPdf()),
+      undo: () => { undo(this.editor); this.focusEditor(); },
+      redo: () => { redo(this.editor); this.focusEditor(); },
+      search: () => { toggleSearchPanel(this.editor); },
+      "insert-table": () => this.insertTable(),
+      bold: () => this.wrapSelection("**"),
+      italic: () => this.wrapSelection("*"),
+      strike: () => this.wrapSelection("~~"),
       preview: () => this.togglePreviewOnly(),
+      opacity: () => this.toggleOpacity(),
+      hide: () => backend.hideWindow(),
       settings: () => this.showSettings(),
       "apply-hotkey": () => this.applyHotkey(),
       "toggle-tabs": () => this.togglePanel("tabs"),
@@ -924,10 +982,19 @@ export class MarkdownQuickMemoApplication {
   }
 
   private async handleShortcut(event: KeyboardEvent): Promise<void> {
-    if (!event.ctrlKey || event.altKey || event.metaKey || event.isComposing || (event.target instanceof HTMLElement && event.target.closest("dialog, input, textarea, select"))) {
+    if (!event.ctrlKey || event.altKey || event.metaKey || event.isComposing) {
       return;
     }
     const key = event.key.toLowerCase();
+    if (event.shiftKey && key === "p") {
+      event.preventDefault();
+      if (!event.repeat && !this.root.querySelector("dialog[open]")) {
+        if (!this.required("#more-menu").hidden) this.hideMoreMenu(true);
+        this.commandPalette.show(this.paletteCommands());
+      }
+      return;
+    }
+    if (event.target instanceof HTMLElement && event.target.closest("dialog, input, textarea, select")) return;
     if (!this.activeTab && DOCUMENT_SHORTCUTS.has(key)) {
       event.preventDefault();
       return;
@@ -980,6 +1047,41 @@ export class MarkdownQuickMemoApplication {
       event.preventDefault();
       this.insertTable();
     }
+  }
+
+  private paletteCommands(): PaletteCommand[] {
+    const editable = this.activeTab && !this.activeTab.editor.state.readOnly;
+    const commands: PaletteCommand[] = [
+      { action: "new", label: "新規作成", shortcut: "Ctrl+N" },
+      { action: "open", label: "ファイルを開く", shortcut: "Ctrl+O" },
+      { action: "new-tab", label: "新しいタブで新規", shortcut: "Ctrl+Shift+N" },
+      { action: "open-tab", label: "新しいタブで開く", shortcut: "Ctrl+Shift+O" },
+      { action: "close-tab", label: "タブを閉じる", shortcut: "Ctrl+D" },
+      { action: "save", label: "保存", shortcut: "Ctrl+S" },
+      { action: "save-as", label: "名前を付けて保存", shortcut: "Ctrl+Shift+S" },
+      { action: "rename", label: "ファイル名を変更", shortcut: "Ctrl+R" },
+      { action: "reveal", label: "保存先を開く", shortcut: "Ctrl+E" },
+      { action: "export-pdf", label: "PDFへ書き出す", shortcut: "Ctrl+P" },
+      { action: "search", label: "文書内を検索", shortcut: "Ctrl+F" },
+      { action: "undo", label: "元に戻す", shortcut: "Ctrl+Z" },
+      { action: "redo", label: "やり直す", shortcut: "Ctrl+Y" },
+      { action: "insert-table", label: "表を挿入", shortcut: "Ctrl+T" },
+      { action: "bold", label: "太字", shortcut: "Ctrl+B" },
+      { action: "italic", label: "斜体", shortcut: "Ctrl+I" },
+      { action: "strike", label: "取り消し線", shortcut: "Ctrl+X" },
+      { action: "preview", label: editable ? "閲覧モードに切り替える" : "編集モードに切り替える", shortcut: "Ctrl+M" },
+      { action: "toggle-tabs", label: "タブとワークスペースを開く / 閉じる" },
+      { action: "toggle-outline", label: "目次を開く / 閉じる" },
+      { action: "opacity", label: "半透明表示を切り替える", shortcut: "Ctrl+H" },
+      { action: "settings", label: "設定" },
+      { action: "hide", label: "待機状態へ戻す", shortcut: "Ctrl+Q" },
+      { action: "exit", label: "完全に終了", shortcut: "Alt+F4" },
+    ];
+    return commands.filter(({ action }) =>
+      (this.activeTab || !DOCUMENT_ACTIONS.has(action)) &&
+      (editable || !EDIT_ACTIONS.has(action)) &&
+      (this.currentPath || action !== "reveal"),
+    );
   }
 
   private handlePanelWidthShortcut(event: KeyboardEvent): void {
