@@ -440,17 +440,91 @@ describe("複数文書のタブ", () => {
     expect(app.activeTab).toBe(second);
   });
 
-  it("Ctrl+Dはタブを閉じ、最後のタブを閉じた後は空の新規文書になる", async () => {
-    const { app } = application();
+  it("Ctrl+Dで最後のタブを閉じると専用画面から新規作成できる", async () => {
+    const { app, root } = application();
     app.createTab();
     const event = key(app.activeTab.editor.contentDOM, "d");
     expect(event.defaultPrevented).toBe(true);
     await vi.waitFor(() => expect(app.tabs).toHaveLength(1));
     app.setDocument("保存済み", "C:\\memo.md");
     key(app.activeTab.editor.contentDOM, "d");
-    await vi.waitFor(() => expect(app.activeTab.path).toBeNull());
-    expect(app.tabs).toHaveLength(1);
-    expect(app.activeTab.editor.state.doc.toString()).toBe("");
+    await vi.waitFor(() => expect(root.querySelector<HTMLElement>("#no-document")?.hidden).toBe(false));
+    expect(root.querySelectorAll("[role='tab']")).toHaveLength(0);
+    expect(root.querySelector(".cm-content")).toBeNull();
+    expect(app.sessionSnapshot()).toEqual({ tabs: [], activeTab: null });
+    root.querySelector<HTMLButtonElement>("#no-document [data-action='new']")!.click();
+    await vi.waitFor(() => expect(root.querySelector("[role='tab']")?.textContent).toBe("無題.md"));
+    expect(root.querySelector<HTMLElement>("#no-document")?.hidden).toBe(true);
+    await app.closeTab(app.activeTab);
+    dialogs.open.mockResolvedValueOnce("C:\\開く.md");
+    vi.spyOn(backend, "openDocument").mockResolvedValue({ path: "C:\\開く.md", content: "読み込んだ本文" });
+    root.querySelector<HTMLButtonElement>("#no-document [data-action='open']")!.click();
+    await vi.waitFor(() => expect(root.querySelector(".cm-content")?.textContent).toBe("読み込んだ本文"));
+  });
+
+  it("ルート登録がない旧セッションのワークスペース文書を復元しない", async () => {
+    const { app, root } = application();
+    vi.spyOn(backend, "registerDocument").mockResolvedValue();
+    vi.spyOn(backend, "releaseDocument").mockResolvedValue();
+    const open = vi.spyOn(backend, "openDocument")
+      .mockResolvedValue({ path: "C:\\メモ\\以前の文書.md", content: "以前の本文" });
+
+    const failures = await app.restoreWindowSession({
+      tabs: [{ path: "C:\\メモ\\以前の文書.md", preview: false, workspace: true }],
+      activeTab: 0,
+    });
+
+    expect(failures).toEqual([]);
+    expect(open).not.toHaveBeenCalled();
+    expect(root.querySelector<HTMLElement>("#no-document")?.hidden).toBe(false);
+    expect(root.querySelector(".cm-content")).toBeNull();
+  });
+
+  it("未選択として保存したセッションでは復元中も本文を表示しない", async () => {
+    const { app, root } = application();
+    const path = "C:\\通常の文書.md";
+    let complete!: (payload: { path: string; content: string }) => void;
+    const open = vi.spyOn(backend, "openDocument").mockImplementation(() => new Promise((resolve) => { complete = resolve; }));
+
+    const restoring = app.restoreWindowSession({ tabs: [{ path, preview: false }], activeTab: null });
+    await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+    expect(root.querySelector<HTMLElement>("#no-document")?.hidden).toBe(false);
+    expect(root.querySelector(".tab-editor:not([hidden])")).toBeNull();
+    complete({ path, content: "復元された本文" });
+    await restoring;
+
+    expect(root.querySelector("[role='tab']")?.textContent).toBe("通常の文書.md");
+    expect(root.querySelector(".tab-editor:not([hidden])")).toBeNull();
+  });
+
+  it("最後の通常タブを閉じてもワークスペース文書を勝手に表示しない", async () => {
+    const { app, root } = application();
+    const folder = "C:\\メモ";
+    const workspacePath = folder + "\\ワークスペース文書.md";
+    const normalPath = "C:\\通常の文書.md";
+    vi.spyOn(backend, "listTreeDirectory").mockResolvedValue([
+      { name: "ワークスペース文書.md", path: workspacePath, directory: false },
+    ]);
+    vi.spyOn(backend, "registerDocument").mockResolvedValue();
+    vi.spyOn(backend, "releaseDocument").mockResolvedValue();
+    vi.spyOn(backend, "openDocument").mockImplementation(async (path) => ({ path, content: path }));
+    await app.restoreWindowSession({
+      tabs: [{ path: workspacePath, preview: false, workspace: true }, { path: normalPath, preview: false }],
+      activeTab: 1,
+      fileTree: { roots: [folder], excluded: [] },
+    });
+
+    await app.closeTab(app.activeTab);
+
+    expect(root.querySelector<HTMLElement>("#no-document")?.hidden).toBe(false);
+    expect(root.querySelector(".tab-editor:not([hidden])")).toBeNull();
+    expect(app.sessionSnapshot().activeTab).toBeNull();
+    root.querySelector<HTMLButtonElement>(".file-tree-file")!.click();
+    await vi.waitFor(() => expect(root.querySelector("#document-title")?.textContent).toBe("ワークスペース文書.md"));
+    expect(root.querySelector(".file-tree-file")?.getAttribute("aria-current")).toBe("page");
+    root.querySelector(".file-tree-file")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }));
+    root.querySelector<HTMLButtonElement>("[data-tree-command='exclude']")!.click();
+    await vi.waitFor(() => expect(root.querySelector<HTMLElement>("#no-document")?.hidden).toBe(false));
   });
 
   it("未保存タブの閉じる確認をキャンセルすると本文を保持する", async () => {

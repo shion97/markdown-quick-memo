@@ -1428,6 +1428,10 @@ dialog::backdrop {
 }
 .file-tree-row:is(:hover, .tree-context-active) { background: var(--surface-raised); }
 .file-tree-row[aria-current="true"] { background: var(--selection); }
+.file-tree-row[aria-current="page"] {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--surface-raised);
+}
 .file-tree-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-tree-row svg {
   width: 16px;
@@ -1609,6 +1613,21 @@ dialog::backdrop {
 .empty-hint p { margin: 0 0 12px; color: var(--text); font: 24px/1.5 "Yu Mincho", serif; }
 .empty-hint span { font-size: 14px; line-height: 1.75; }
 .empty-hint[hidden] { display: none; }
+.no-document {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 16px;
+  padding: 24px;
+  text-align: center;
+}
+.no-document h2 { margin: 0; color: var(--text); font: 24px/1.5 "Yu Mincho", serif; }
+.no-document-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.no-document-actions button.primary { color: var(--app-background); }
+.no-document[hidden],
+.save-status[hidden] { display: none; }
 .outline-empty { margin: 8px; color: var(--muted); font-size: 13px; line-height: 1.75; }
 .workspace.tabs-closed { padding-left: 0; }
 .workspace.tabs-closed .tabs-panel { display: none; }

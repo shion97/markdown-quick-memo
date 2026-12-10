@@ -33,7 +33,7 @@ pub struct FileTreeSession {
 #[serde(rename_all = "camelCase")]
 pub struct WindowSession {
     pub tabs: Vec<SessionTab>,
-    pub active_tab: usize,
+    pub active_tab: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file_tree: Option<FileTreeSession>,
 }
@@ -58,7 +58,10 @@ impl PersistedSession {
             let Some(snapshot) = snapshots.get(label) else {
                 continue;
             };
-            if snapshot.tabs.is_empty() && snapshot.file_tree.is_none() {
+            if snapshot.tabs.is_empty()
+                && snapshot.file_tree.is_none()
+                && (snapshot.active_tab.is_some() || label != active_label)
+            {
                 continue;
             }
             if label == active_label {
@@ -67,7 +70,7 @@ impl PersistedSession {
             let mut snapshot = snapshot.clone();
             snapshot.active_tab = snapshot
                 .active_tab
-                .min(snapshot.tabs.len().saturating_sub(1));
+                .map(|index| index.min(snapshot.tabs.len().saturating_sub(1)));
             windows.push(snapshot);
         }
         Self {
@@ -164,7 +167,7 @@ mod tests {
                 preview: false,
                 workspace: false,
             }],
-            active_tab,
+            active_tab: Some(active_tab),
             file_tree: None,
         }
     }
@@ -217,7 +220,7 @@ mod tests {
                 "main".into(),
                 WindowSession {
                     tabs: vec![],
-                    active_tab: 0,
+                    active_tab: Some(0),
                     file_tree: None,
                 },
             ),
@@ -228,7 +231,7 @@ mod tests {
         let session = PersistedSession::from_exit(&order, &snapshots, "memo-2");
 
         assert_eq!(session.windows.len(), 2);
-        assert_eq!(session.windows[0].active_tab, 0);
+        assert_eq!(session.windows[0].active_tab, Some(0));
         assert_eq!(session.active_window, 1);
         let (assigned, active) = session.assigned_windows();
         assert_eq!(assigned["main"].tabs[0].path, "C:\\one.md");
@@ -248,7 +251,7 @@ mod tests {
             window_label.clone(),
             WindowSession {
                 tabs: vec![],
-                active_tab: 0,
+                active_tab: Some(0),
                 file_tree: Some(tree.clone()),
             },
         )]);
@@ -260,5 +263,20 @@ mod tests {
         let encoded = serde_json::to_string(&session).unwrap();
         let decoded: PersistedSession = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded.assigned_windows().0["main"].file_tree, Some(tree));
+    }
+
+    #[test]
+    fn exit_preserves_an_explicit_no_document_window() {
+        let snapshots = HashMap::from([(
+            "main".into(),
+            WindowSession {
+                tabs: vec![],
+                active_tab: None,
+                file_tree: None,
+            },
+        )]);
+        let session = PersistedSession::from_exit(&["main".into()], &snapshots, "main");
+        assert_eq!(session.windows.len(), 1);
+        assert_eq!(session.windows[0].active_tab, None);
     }
 }
