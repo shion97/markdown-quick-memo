@@ -339,47 +339,12 @@ button.primary:active {
   font-size: 15px;
 }
 
-#math-guide h3,
-.math-guide-table caption {
-  margin: 14px 9px 4px;
-  font-size: 13px;
-  font-weight: 600;
-  text-align: start;
-}
-
-.math-guide-keys {
-  margin: 0 9px 10px;
-  padding: 0;
-  list-style: none;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.85;
-}
-
-.math-guide-table {
-  width: calc(100% - 18px);
-  margin-inline: 9px;
-  border-collapse: collapse;
-  font-size: 13px;
-  text-align: start;
-}
-
-.math-guide-table caption { margin-inline: 0; }
-.math-guide-table thead { background: var(--surface-muted); }
-.math-guide-table :is(th, td) {
-  padding: 4px 6px;
-  border-bottom: 1px solid var(--border);
-  text-align: start;
-  vertical-align: top;
-}
-.math-guide-table tbody th { font-weight: 400; }
-
 .shortcut-row span,
 .popover button span {
   min-width: 0;
 }
 
-:is(.popover, .command-palette) kbd {
+:is(.popover, .command-palette, .math-guide-dialog) kbd {
   flex: 0 0 auto;
   padding: 1px 5px;
   border: 1px solid var(--border);
@@ -1083,19 +1048,36 @@ dialog::backdrop {
   width: min(92vw, 480px);
   margin-block: min(10vh, 64px) auto;
   padding: 16px;
+  font-size: 12px;
 }
 
-.command-palette header {
+.command-palette::backdrop { background: transparent; }
+
+:is(.command-palette, .math-guide-dialog) header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+}
+
+.command-palette header {
   margin-bottom: 10px;
 }
 
-.command-palette h2 { margin: 0; font-size: 16px; }
+.command-palette h2 { margin: 0; font-size: 13px; }
 
-.command-palette input {
+button.dialog-dismiss {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+button.dialog-dismiss:hover { background: transparent; color: var(--accent); }
+.dialog-dismiss .window-control-icon { width: 15px; height: 15px; }
+
+:is(.command-palette, .math-guide-dialog) input {
   width: 100%;
   padding: 9px 10px;
   color: var(--text);
@@ -1104,7 +1086,7 @@ dialog::backdrop {
   background: var(--control);
 }
 
-.command-palette input::placeholder { color: var(--muted); }
+:is(.command-palette, .math-guide-dialog) input::placeholder { color: var(--muted); }
 
 #command-results {
   max-height: min(52vh, 340px);
@@ -1131,8 +1113,70 @@ dialog::backdrop {
 
 #command-results li[aria-selected="true"] { background: var(--selection); }
 #command-results li:hover { box-shadow: inset 0 0 0 1px var(--border-strong); }
-.command-palette kbd { white-space: nowrap; }
+.command-palette kbd { white-space: nowrap; font-size: 11px; }
 #command-empty { margin: 12px 0 4px; color: var(--muted); }
+
+.math-guide-dialog {
+  width: min(94vw, 760px);
+  height: min(88vh, 620px);
+  padding: 16px;
+}
+
+.math-guide-layout {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
+  gap: 10px;
+  height: 100%;
+}
+
+.math-guide-dialog h2 { margin: 0; font-size: 16px; }
+.math-guide-dialog details { font-size: 12px; color: var(--muted); }
+.math-guide-dialog summary { cursor: pointer; width: fit-content; }
+.math-guide-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.math-guide-results {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+  border-block: 1px solid var(--border);
+}
+
+.math-guide-table {
+  width: 100%;
+  border-spacing: 0;
+  font-size: 13px;
+}
+
+.math-guide-table :is(th, td) {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  text-align: start;
+  vertical-align: top;
+}
+
+.math-guide-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-muted);
+  white-space: nowrap;
+}
+
+.math-guide-table tbody th { width: 24%; font-weight: 400; }
+.math-guide-table td:last-child { width: 1%; white-space: nowrap; color: var(--muted); }
+.math-guide-table code {
+  font-family: Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.math-guide-note { display: block; color: var(--muted); font-size: 12px; }
+.math-guide-status { margin: 0; color: var(--muted); font-size: 12px; }
 
 .settings-fields {
   display: grid;

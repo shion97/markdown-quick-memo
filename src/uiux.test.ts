@@ -4,6 +4,7 @@ import type { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MarkdownQuickMemoApplication } from "./app";
 import { backend } from "./bridge/tauri";
+import { mathSnippetReference } from "./editor/math-snippets";
 import { readFileSync } from "node:fs";
 
 const dialogs = vi.hoisted(() => ({ ask: vi.fn(), message: vi.fn(), save: vi.fn(), open: vi.fn() }));
@@ -198,18 +199,40 @@ describe("UI/UX改善", () => {
     expect(root.querySelector("#shortcut-list .shortcut-row button")).toBeNull();
     root.querySelector<HTMLButtonElement>("#shortcut-list [data-action='commands']")!.click();
     expect(root.querySelector<HTMLElement>("#command-menu")?.hidden).toBe(false);
-    button("math-help").click();
-    const guide = root.querySelector<HTMLElement>("#math-guide")!;
-    expect(guide.hidden).toBe(false);
-    const abbreviations = Array.from(guide.querySelectorAll("table tbody tr"), row => row.textContent);
-    for (const [trigger, expansion] of [["mk", "インライン"], ["dm", "独立数式"], ["@a", "α"], ["//", "分数"], ["pmat", "行列"]] as const) {
-      expect(abbreviations.some(row => row?.includes(trigger) && row.includes(expansion))).toBe(true);
-    }
-    expect(guide.textContent).toContain("Shift+Tab");
-    expect(guide.textContent).toContain("Backspace");
     key(document.activeElement as HTMLElement, "Escape");
     expect(root.querySelector<HTMLElement>("#more-menu")?.hidden).toBe(true);
     expect(document.activeElement).toBe(button("more"));
+  });
+
+  it("数式入力補助を専用ダイアログで開き、展開の種類を横断して検索できる", () => {
+    const { root, button } = setup();
+    const guide = root.querySelector<HTMLDialogElement>("dialog#math-guide");
+    expect(guide).not.toBeNull();
+    Object.assign(guide!, { showModal: () => { guide!.open = true; } });
+    button("more").click();
+    button("math-help").click();
+    expect(guide!.open).toBe(true);
+    expect(root.querySelector<HTMLElement>("#more-menu")?.hidden).toBe(true);
+    const search = guide!.querySelector<HTMLInputElement>("#math-guide-search")!;
+    expect(document.activeElement).toBe(search);
+    const visibleRows = () => Array.from(guide!.querySelectorAll("tbody tr:not([hidden])"), row => row.textContent);
+    const count = visibleRows().length;
+    expect(count).toBe(mathSnippetReference().length);
+    for (const [query, expansion] of [
+      ["mk", "インライン数式"], ["dm", "独立数式"], ["@z", "\\zeta"],
+      ["//", "\\frac{}{}"], ["bmat", "\\begin{bmatrix}"], ["iden9", "9 × 9"],
+      ["\\ce", "cee"], ["x34", "x_{34}"], ["\\cancelto", "選択中"],
+    ] as const) {
+      search.value = query;
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+      const results = visibleRows();
+      expect(results.length).toBeLessThan(count);
+      expect(results.some(row => row?.includes(expansion))).toBe(true);
+    }
+    search.value = "存在しない略語";
+    search.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(visibleRows()).toHaveLength(0);
+    expect(guide!.querySelector("[role='status']")?.textContent).toBe("該当する略語はありません。");
   });
 
   it("ショートカットの編集操作をUndoでき、閲覧モードを読み上げ用ラベルで伝える", () => {
@@ -244,6 +267,9 @@ describe("UI/UX改善", () => {
     view.dispatch({ selection: { anchor: 0, head: 2 } });
     key(view.contentDOM, "P", true, true);
     expect(palette.open).toBe(true);
+    const dismiss = palette.querySelector("button[aria-label='閉じる']");
+    expect(dismiss?.querySelector("svg")).not.toBeNull();
+    expect(dismiss?.textContent?.trim()).toBe("");
     expect(document.activeElement).toBe(query);
     search("保存");
     expect(options().length).toBeGreaterThan(1);
